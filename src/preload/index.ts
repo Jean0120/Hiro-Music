@@ -45,6 +45,8 @@ const runtime = {
     ipcRenderer.invoke("audio:play", id, false, refresh),
   prepare: (id: string): Promise<Playback> =>
     ipcRenderer.invoke("audio:play", id, true),
+  warm: (id: string) => ipcRenderer.send("audio:warm", id),
+  cancelWarm: () => ipcRenderer.send("audio:cancelWarm"),
   cancelPrepare: () => ipcRenderer.send("audio:cancelPrepare"),
   download: (id: string): Promise<AudioResult> =>
     ipcRenderer.invoke("audio:download", id),

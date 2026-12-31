@@ -466,11 +466,13 @@ export function Shelf({
   title,
   items,
   onTrack,
+  hover,
   quick = false,
 }: {
   title: string;
   items: Track[];
   onTrack: (items: Track[], index: number) => void;
+  hover: (id?: string) => void;
   quick?: boolean;
 }) {
   const row = useRef<HTMLDivElement>(null);
@@ -511,6 +513,8 @@ export function Shelf({
           <button
             className="card"
             key={track.id + "-" + i}
+            onMouseEnter={() => hover(track.id)}
+            onMouseLeave={() => hover()}
             onClick={() => onTrack(items, i)}
           >
             <Artwork track={track} />
@@ -533,6 +537,7 @@ export function NowPlaying({
   player,
   related,
   onRelated,
+  hover,
   queue,
   index,
   onMove,
@@ -544,6 +549,7 @@ export function NowPlaying({
   player: HTMLAudioElement | null;
   related: Track[];
   onRelated: (index: number) => void;
+  hover: (id?: string) => void;
   queue: Track[];
   index: number;
   onMove: (i: number) => void;
@@ -581,6 +587,8 @@ export function NowPlaying({
                     className="library-row"
                     key={i}
                     aria-pressed={i === index}
+                    onMouseEnter={() => hover(item.id)}
+                    onMouseLeave={() => hover()}
                     onClick={() => onMove(i)}
                   >
                     <Artwork track={item} />
@@ -630,6 +638,8 @@ export function NowPlaying({
                     <button
                       className="library-row"
                       key={item.id}
+                      onMouseEnter={() => hover(item.id)}
+                      onMouseLeave={() => hover()}
                       onClick={() => onRelated(i)}
                     >
                       <Artwork track={item} />
@@ -647,6 +657,8 @@ export function NowPlaying({
                       <button
                         className="library-row"
                         key={i}
+                        onMouseEnter={() => hover(item.id)}
+                        onMouseLeave={() => hover()}
                         onClick={() => onMove(index + 1 + i)}
                       >
                         <Artwork track={item} />

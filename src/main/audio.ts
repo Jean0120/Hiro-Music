@@ -6,7 +6,13 @@ import {
   type IpcMainEvent,
   type IpcMainInvokeEvent,
 } from "electron";
-import { MemoryCache } from "./cache";
+import {
+  connectPlayer,
+  directSources,
+  nativeSources,
+  StreamResolver,
+} from "./streams";
+import { StreamWorker } from "./worker";
 import { runYtDlp, jsRuntime, ffmpegPath as ffmpeg } from "./tools";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -151,7 +157,34 @@ export async function registerAudio(win: BrowserWindow, store: Store) {
   const trusted = (e: IpcMainEvent | IpcMainInvokeEvent) =>
     e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
   const jobs = new Map<string, AbortController>();
-  const streams = new MemoryCache<string[]>(96);
+  void connectPlayer().catch(() => {});
+  const worker = new StreamWorker();
+  const streams = new StreamResolver(async (id, signal, refresh) => {
+    if (!refresh) {
+      const direct = await directSources(id, signal);
+      if (direct.length) return direct;
+      const sources = await nativeSources(id, signal).catch(() => []);
+      signal.throwIfAborted();
+      if (sources.length) return sources;
+      const raw = await worker.resolve(id, signal).catch(() => "");
+      signal.throwIfAborted();
+      if (raw) return audioSources(raw);
+    }
+    const { stdout } = await extract(
+      id,
+      [
+        "--skip-download",
+        "--no-warnings",
+        "--no-check-formats",
+        "--extractor-args",
+        "youtube:skip=hls,dash",
+        "--print",
+        "%(formats.:.{url,acodec,vcodec,protocol,ext,has_drm,abr})j",
+      ],
+      signal,
+    );
+    return audioSources(stdout);
+  });
   let play: AbortController | undefined;
   let preparation: AbortController | undefined;
   protocol.handle("hiromusic", async (req) => {
@@ -197,6 +230,24 @@ export async function registerAudio(win: BrowserWindow, store: Store) {
     );
     if (isTrack(item) && item.id === id) store.complete(item);
   }
+  let warmGeneration = 0;
+  ipcMain.on("audio:warm", async (e, id: unknown) => {
+    const generation = warmGeneration;
+    if (
+      trusted(e) &&
+      valid(id) &&
+      !(await exists(id)) &&
+      !win.isDestroyed() &&
+      generation === warmGeneration
+    )
+      streams.warm(id);
+  });
+  ipcMain.on("audio:cancelWarm", (e) => {
+    if (trusted(e)) {
+      warmGeneration++;
+      streams.cancelWarm();
+    }
+  });
   ipcMain.on("audio:cancel", (e) => {
     if (trusted(e)) play?.abort();
   });
@@ -229,35 +280,12 @@ export async function registerAudio(win: BrowserWindow, store: Store) {
       try {
         if (await exists(id)) return { sources: [local(id)] };
         controller.signal.throwIfAborted();
-        if (refresh) streams.delete(id);
-        const cached = streams.get(id);
-        if (cached) return { sources: cached };
-        const { stdout } = await extract(
-          id,
-          [
-            "--skip-download",
-            "--no-warnings",
-            "--no-check-formats",
-            "--extractor-args",
-            "youtube:skip=hls,dash",
-            "--print",
-            "%(formats.:.{url,acodec,vcodec,protocol,ext,has_drm,abr})j",
-          ],
-          controller.signal,
-        );
-        const sources = audioSources(stdout);
+        const sources = await streams.resolve(id, controller.signal, refresh);
         if (!sources.length)
           return {
             error: "Este vídeo no ofrece audio compatible con Hiro Music.",
           };
         controller.signal.throwIfAborted();
-        const expires = Math.min(
-          ...sources.map((source) => {
-            const seconds = Number(new URL(source).searchParams.get("expire"));
-            return seconds > 0 ? seconds * 1000 - 60000 : Infinity;
-          }),
-        );
-        streams.set(id, sources, expires);
         return { sources };
       } catch (error) {
         if (controller.signal.aborted)
@@ -316,6 +344,10 @@ export async function registerAudio(win: BrowserWindow, store: Store) {
   win.once("closed", () => {
     play?.abort();
     preparation?.abort();
+    streams.cancelWarm();
+    worker.stop();
+    ipcMain.removeAllListeners("audio:warm");
+    ipcMain.removeAllListeners("audio:cancelWarm");
     jobs.forEach((job) => job.abort());
     protocol.unhandle("hiromusic");
     ipcMain.removeAllListeners("audio:cancel");

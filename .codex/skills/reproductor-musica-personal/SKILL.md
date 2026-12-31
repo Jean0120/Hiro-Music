@@ -23,7 +23,7 @@ Desarrolla una aplicación de escritorio para Windows de uso estrictamente perso
 | Conversión | Ejecuta `ffmpeg` para convertir el audio descargado. |
 | Importación de Spotify | Lee solo los metadatos de las playlists públicas de Spotify (título, artista y duración) sin pedir credenciales. Usa la vista pública en una sesión temporal y el embed oficial como respaldo. |
 
-En el buscador principal, consulta primero el catálogo de YouTube Music mediante una biblioteca ligera de Node.js. Reserva la búsqueda con `yt-dlp` para el respaldo descrito en el apartado 5. Mantén `yt-dlp` como motor principal para obtener el audio de YouTube, reproducirlo y descargarlo al PC. Conserva la conversión local con `ffmpeg` y la descarga directa desde cada resultado, sin pasos adicionales.
+En el buscador principal, consulta primero el catálogo de YouTube Music mediante una biblioteca ligera de Node.js. Reserva la búsqueda con `yt-dlp` para el respaldo descrito en el apartado 5. Para el streaming, usa primero `@distube/ytdl-core` con una sesión compartida y una URL HTTPS de audio directo. Si no hay un formato compatible, consulta `youtubei.js`. Mantén `yt-dlp` como respaldo de reproducción y para las descargas al PC. Conserva la conversión local con `ffmpeg` y la descarga directa desde cada resultado, sin pasos adicionales.
 
 ## 2. Límites inquebrantables
 
@@ -158,7 +158,7 @@ Mantén una arquitectura simple y modular. Separa la consulta de catálogo, el f
 
 Empieza solo cuando estén probados la búsqueda, la reproducción, la descarga local, el uso sin conexión, las playlists y el emparejamiento. Implementa y verifica cada mejora por separado antes de avanzar.
 
-1. **Precarga** — prepara la siguiente pista de la cola cuando queden unos 25 segundos de la actual. Cancela la precarga si cambia la cola o la pista. Comprueba la transición y que la precarga no interrumpa el audio actual.
+1. **Precarga** — anticipa las URLs de los dos primeros resultados y de la pista bajo el cursor tras 150 ms. Limita la resolución especulativa a dos solicitudes simultáneas y comparte la solicitud en curso con el clic. Prepara la siguiente pista de la cola cuando queden unos 25 segundos de la actual. Cancela la precarga si cambia la cola o la pista. Comprueba la transición y que la precarga no interrumpa el audio actual.
 2. **Controles multimedia** — usa `MediaSession API` para sincronizar metadatos, estado y acciones de reproducción, pausa, anterior y siguiente. Verifica las teclas multimedia de Windows y los controles de audífonos Bluetooth.
 3. **Normalización** — prueba `loudnorm` de `ffmpeg` durante la conversión local. Compara tiempos y errores con la descarga base. Actívalo únicamente si no ralentiza ni genera errores. Ante un fallo del filtro, conserva la conversión habitual y verifica el archivo antes de marcarlo como descargado.
 4. **Atajos** — usa `Ctrl + K` para enfocar el buscador y `Espacio` para reproducir o pausar fuera de campos de entrada y controles interactivos. Verifica que escribir espacios y operar los controles con teclado siga funcionando.

@@ -25,6 +25,17 @@ const binary = await readFile(executable).catch(async (error) => {
 if (createHash("sha256").update(binary).digest("hex") !== checksum)
   throw new Error("La suma de yt-dlp no coincide.");
 await writeFile(executable, binary);
+execFileSync("python", [
+  "-I",
+  "-S",
+  "-c",
+  "from pathlib import Path; assert all((Path('.tools') / name / '__init__.py').is_file() for name in ('yt_dlp', 'yt_dlp_ejs')), 'Run npm run setup:youtube first'",
+]);
+const python = execFileSync(
+  "python",
+  ["-I", "-S", "-c", "import sys; print(sys.base_prefix)"],
+  { encoding: "utf8" },
+).trim();
 const icon = join(directory, "hiro.ico");
 const png = execFileSync(ffmpeg, [
   "-v",
@@ -60,6 +71,27 @@ await build({
       "!node_modules/ffmpeg-static/ffmpeg.exe",
     ],
     extraResources: [
+      { from: "scripts/stream-worker.py", to: "tools/stream-worker.py" },
+      {
+        from: ".tools",
+        to: "tools",
+        filter: ["yt_dlp/**/*", "yt_dlp_ejs/**/*", "!**/__pycache__/**"],
+      },
+      {
+        from: python,
+        to: "tools/python",
+        filter: [
+          "python.exe",
+          "python*.dll",
+          "vcruntime*.dll",
+          "LICENSE.txt",
+          "DLLs/**/*",
+          "Lib/**/*",
+          "!Lib/site-packages/**",
+          "!Lib/test/**",
+          "!**/__pycache__/**",
+        ],
+      },
       {
         from: "src/assets/hiro-logo-simple.jpeg",
         to: "assets/hiro-logo-simple.jpeg",

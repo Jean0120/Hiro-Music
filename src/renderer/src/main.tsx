@@ -270,6 +270,24 @@ function App() {
   const [result, setResult] = useState<Awaited<
     ReturnType<Runtime["search"]>
   > | null>(null);
+  const hoverTimer = useRef<number | undefined>(undefined);
+  function hover(id?: string) {
+    window.clearTimeout(hoverTimer.current);
+    if (id)
+      hoverTimer.current = window.setTimeout(
+        () => window.runtime.warm(id),
+        150,
+      );
+  }
+  useEffect(() => {
+    if (result && "entries" in result)
+      for (const item of result.entries.slice(0, 2))
+        window.runtime.warm(item.id);
+    return () => {
+      window.clearTimeout(hoverTimer.current);
+      window.runtime.cancelWarm();
+    };
+  }, [result, active, collection]);
   const [pending, setPending] = useState(false);
   const request = useRef(0);
   function edit(value: string) {
@@ -1069,6 +1087,7 @@ function App() {
               quick
               items={quickTracks}
               onTrack={start}
+              hover={hover}
             />
             {!quickTracks.length && (
               <div className="empty">
@@ -1084,6 +1103,7 @@ function App() {
               title="Recomendaciones"
               items={recommendations}
               onTrack={start}
+              hover={hover}
             />
             {category === "Todo" && (
               <div className="shelf">
@@ -1116,6 +1136,7 @@ function App() {
                 title="De tu biblioteca"
                 items={savedTracks}
                 onTrack={start}
+                hover={hover}
               />
             )}
           </div>
@@ -1289,6 +1310,8 @@ function App() {
                           disabled={!video}
                           className="track-button"
                           aria-pressed={!!selected}
+                          onMouseEnter={() => hover(video?.id)}
+                          onMouseLeave={() => hover()}
                           onClick={() => selectTrack(playable, position)}
                         >
                           <Artwork track={video} />
@@ -1357,6 +1380,7 @@ function App() {
           track={current}
           player={activePlayer.current.current}
           related={related}
+          hover={hover}
           onRelated={(position) => void start(related, position)}
           queue={queue}
           index={index}
