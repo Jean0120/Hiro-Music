@@ -27,7 +27,7 @@ async function fromLrc(track: Track): Promise<LyricsResult> {
   const request = async (path: string) => {
     const res = await fetch("https://lrclib.net/api/" + path + "?" + params, {
       signal: AbortSignal.timeout(4500),
-      headers: { "User-Agent": "Hiro Music/0.1.0 (personal desktop player)" },
+      headers: { "User-Agent": "Hiro Music/1.0.0 (personal desktop player)" },
       redirect: "error",
     });
     if (res.status === 404) return null;
