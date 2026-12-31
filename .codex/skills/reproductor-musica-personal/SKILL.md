@@ -158,7 +158,7 @@ Mantén una arquitectura simple y modular. Separa la consulta de catálogo, el f
 
 Empieza solo cuando estén probados la búsqueda, la reproducción, la descarga local, el uso sin conexión, las playlists y el emparejamiento. Implementa y verifica cada mejora por separado antes de avanzar.
 
-1. **Precarga** — prepara la siguiente pista de la cola cuando queden unos 15 segundos de la actual. Cancela la precarga si cambia la cola o la pista. Comprueba la transición y que la precarga no interrumpa el audio actual.
+1. **Precarga** — prepara la siguiente pista de la cola cuando queden unos 25 segundos de la actual. Cancela la precarga si cambia la cola o la pista. Comprueba la transición y que la precarga no interrumpa el audio actual.
 2. **Controles multimedia** — usa `MediaSession API` para sincronizar metadatos, estado y acciones de reproducción, pausa, anterior y siguiente. Verifica las teclas multimedia de Windows y los controles de audífonos Bluetooth.
 3. **Normalización** — prueba `loudnorm` de `ffmpeg` durante la conversión local. Compara tiempos y errores con la descarga base. Actívalo únicamente si no ralentiza ni genera errores. Ante un fallo del filtro, conserva la conversión habitual y verifica el archivo antes de marcarlo como descargado.
 4. **Atajos** — usa `Ctrl + K` para enfocar el buscador y `Espacio` para reproducir o pausar fuera de campos de entrada y controles interactivos. Verifica que escribir espacios y operar los controles con teclado siga funcionando.

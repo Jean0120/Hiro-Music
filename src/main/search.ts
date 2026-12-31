@@ -4,6 +4,7 @@ import {
   type IpcMainEvent,
   type IpcMainInvokeEvent,
 } from "electron";
+import { MemoryCache } from "./cache";
 import { runYtDlp } from "./tools";
 
 import {
@@ -68,7 +69,24 @@ export function parseEntries(raw: string): Candidate[] {
   return entries;
 }
 
+const matches = new MemoryCache<Candidate[]>(128);
 export async function searchYouTube(
+  input: string | SpotifyTrack,
+  signal: AbortSignal,
+  mode: SearchMode = "songs",
+): Promise<SearchResult> {
+  signal.throwIfAborted();
+  const key = JSON.stringify([mode, input]);
+  const cached = matches.get(key);
+  if (cached) return { entries: cached.slice() };
+  const result = await fetchCandidates(input, signal, mode);
+  signal.throwIfAborted();
+  // El orden personalizado se aplica sobre una copia al consultar la biblioteca.
+  if ("entries" in result && result.entries.length)
+    matches.set(key, result.entries.slice());
+  return result;
+}
+async function fetchCandidates(
   input: string | SpotifyTrack,
   signal: AbortSignal,
   mode: SearchMode = "songs",

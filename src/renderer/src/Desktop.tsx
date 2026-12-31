@@ -20,6 +20,7 @@ import type { Track } from "../../main/audio";
 import type { Playlist } from "../../main/store";
 import fullLogo from "../../assets/hiro-logo-full.jpeg";
 import { MoreHorizontal } from "lucide-react";
+import { Rows } from "./Rows";
 import { Lyrics } from "./Lyrics";
 
 export function Artwork({
@@ -40,6 +41,9 @@ export function Artwork({
       {url && !failed ? (
         <img
           loading={large ? "eager" : "lazy"}
+          decoding="async"
+          width={large ? 320 : 44}
+          height={large ? 320 : 44}
           src={url}
           alt=""
           referrerPolicy="no-referrer"
@@ -248,7 +252,14 @@ export function Sidebar({
                 >
                   <span className="mini">
                     {item.cover ? (
-                      <img src={item.cover} alt="" />
+                      <img
+                        src={item.cover}
+                        loading="lazy"
+                        decoding="async"
+                        width={44}
+                        height={44}
+                        alt=""
+                      />
                     ) : (
                       <ListMusic />
                     )}
@@ -540,7 +551,7 @@ export function NowPlaying({
   view: "now" | "lyrics" | "queue";
   onView: (v: "now" | "lyrics" | "queue") => void;
 }) {
-  const next = queue.slice(index + 1);
+  const next = queue.slice(index + 1, index + 4);
   return (
     <aside className="panel now-pane">
       <div className="panel-head">
@@ -560,20 +571,27 @@ export function NowPlaying({
       >
         {view === "queue" ? (
           <>
-            {queue.map((item, i) => (
-              <button
-                className="library-row"
-                key={i}
-                aria-pressed={i === index}
-                onClick={() => onMove(i)}
-              >
-                <Artwork track={item} />
-                <span>
-                  {item.title}
-                  <small>{item.channel}</small>
-                </span>
-              </button>
-            ))}
+            <Rows
+              count={queue.length}
+              height={60}
+              render={(i) => {
+                const item = queue[i];
+                return (
+                  <button
+                    className="library-row"
+                    key={i}
+                    aria-pressed={i === index}
+                    onClick={() => onMove(i)}
+                  >
+                    <Artwork track={item} />
+                    <span>
+                      {item.title}
+                      <small>{item.channel}</small>
+                    </span>
+                  </button>
+                );
+              }}
+            />
             {!queue.length && <p>La cola está vacía.</p>}
           </>
         ) : (
@@ -625,7 +643,7 @@ export function NowPlaying({
                 {next.length > 0 && (
                   <div className="info-card">
                     <h3>En la cola</h3>
-                    {next.slice(0, 3).map((item, i) => (
+                    {next.map((item, i) => (
                       <button
                         className="library-row"
                         key={i}

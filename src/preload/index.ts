@@ -41,7 +41,8 @@ const runtime = {
     name: string,
   ): Promise<{ id: number; limited?: boolean } | { error: string }> =>
     ipcRenderer.invoke("lists:import", url, name),
-  play: (id: string): Promise<Playback> => ipcRenderer.invoke("audio:play", id),
+  play: (id: string, refresh = false): Promise<Playback> =>
+    ipcRenderer.invoke("audio:play", id, false, refresh),
   prepare: (id: string): Promise<Playback> =>
     ipcRenderer.invoke("audio:play", id, true),
   cancelPrepare: () => ipcRenderer.send("audio:cancelPrepare"),

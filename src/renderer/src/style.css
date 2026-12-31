@@ -1253,3 +1253,26 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
     background: var(--accent-primary);
   }
 }
+
+.virtual-rows {
+  overflow-anchor: none;
+  flex: none;
+}
+.virtual-rows > .library-row,
+.virtual-rows > .track-row {
+  height: 60px;
+}
+.virtual-rows > .track-row:has(.versions) {
+  height: 92px;
+}
+.virtual-rows .versions {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.virtual-rows .track-button {
+  min-width: 0;
+}
+.virtual-rows .track-row select {
+  max-width: 86px;
+}

@@ -172,6 +172,7 @@ function parse(raw: unknown, category: "song" | "video"): Candidate[] {
       ? (item.thumbnails as unknown[])
       : [];
     let artwork: string | undefined;
+    let bestSize = Infinity;
     for (const image of images) {
       if (
         !image ||
@@ -191,15 +192,18 @@ function parse(raw: unknown, category: "song" | "video"): Candidate[] {
         ].includes(url.hostname)
       )
         continue;
-      artwork = url.href;
+      artwork ??= url.href;
       if (
         "width" in image &&
         "height" in image &&
         image.width === image.height &&
         typeof image.width === "number" &&
-        image.width >= 100
-      )
-        break;
+        image.width >= 100 &&
+        image.width < bestSize
+      ) {
+        bestSize = image.width;
+        artwork = url.href;
+      }
     }
     entries.push({
       id: item.videoId,

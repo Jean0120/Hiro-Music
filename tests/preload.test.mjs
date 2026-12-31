@@ -14,7 +14,7 @@ import ffmpeg from "ffmpeg-static";
 import { _electron as electron } from "playwright-core";
 
 test(
-  "Precarga a 15 s y transición sin esperar otra carga",
+  "Precarga a 25 s y transición sin esperar otra carga",
   { timeout: 30000 },
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), "hiro-preload-"));
@@ -24,7 +24,7 @@ test(
       mkdirSync(folder, { recursive: true });
       writeFileSync(
         join(folder, "track.json"),
-        JSON.stringify({ id, title: id, channel: "Prueba", duration: 20 }),
+        JSON.stringify({ id, title: id, channel: "Prueba", duration: 30 }),
       );
       execFileSync(ffmpeg, [
         "-v",
@@ -34,7 +34,7 @@ test(
         "-i",
         "anullsrc=r=44100:cl=mono",
         "-t",
-        "20",
+        "30",
         join(folder, "audio.mp3"),
       ]);
     }
@@ -105,7 +105,7 @@ test(
       await page.waitForFunction(
         () => !globalThis.document.querySelectorAll("audio")[1].src,
       );
-      await seek(18);
+      await seek(28);
       await ready();
       await page.evaluate(() => {
         const [first, second] = globalThis.document.querySelectorAll("audio");
@@ -296,6 +296,39 @@ test(
       await state(second, true);
       await end();
       await state(third, true);
+      // Una respuesta antigua puede llegar después de seleccionar otra canción.
+      await app.evaluate(({ ipcMain }, first) => {
+        ipcMain.removeHandler("audio:play");
+        ipcMain.handle("audio:play", async (_event, id) => {
+          if (id === first)
+            await new Promise((resolve) => globalThis.setTimeout(resolve, 700));
+          return { sources: ["hiromusic://audio/" + id] };
+        });
+      }, first);
+      await page.getByRole("button", { name: /Descargas.*canciones/ }).click();
+      const rows = page.locator(".track-button");
+      await rows.first().click();
+      await page.locator(".play-button[aria-busy=true] .spin").waitFor();
+      await rows.first().click();
+      await page.locator(".play-button[aria-busy=true] .spin").waitFor();
+      await rows.nth(1).click();
+      await state(second, true);
+      await page.waitForTimeout(800);
+      await state(second, true);
+      assert.equal(
+        await page.evaluate(
+          () =>
+            Array.from(globalThis.document.querySelectorAll("audio")).filter(
+              (a) => !a.paused,
+            ).length,
+        ),
+        1,
+      );
+      await page.getByRole("button", { name: "Pausar", exact: true }).waitFor();
+      await rows.first().click();
+      await page.locator(".play-button[aria-busy=true] .spin").waitFor();
+      await rows.first().click();
+      await state(first, true);
     } finally {
       await app.close();
     }

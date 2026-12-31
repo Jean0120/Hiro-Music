@@ -48,6 +48,8 @@ async function openWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      spellcheck: false,
+      autoplayPolicy: "no-user-gesture-required",
     },
   });
   win.removeMenu();

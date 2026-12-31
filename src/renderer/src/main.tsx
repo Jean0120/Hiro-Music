@@ -57,6 +57,7 @@ import { Identify } from "./Identify";
 import fullLogo from "../../assets/hiro-logo-full.jpeg";
 import simpleLogo from "../../assets/hiro-logo-simple.jpeg";
 document.querySelector<HTMLLinkElement>('link[rel="icon"]')!.href = simpleLogo;
+import { Rows } from "./Rows";
 import { useMediaSession } from "./useMediaSession";
 declare global {
   interface Window {
@@ -67,6 +68,7 @@ declare global {
 import type { Track } from "../../main/audio";
 import type { Playlist, Entry, SpotifyEntry } from "../../main/store";
 import type { SearchMode } from "../../main/studio";
+const prefetchSeconds = 25;
 const time = (seconds: number) => {
   const s = Math.floor(seconds);
   return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
@@ -154,6 +156,7 @@ function App() {
   const standby = () => (activePlayer.current === first ? second : first);
   function release(player: HTMLAudioElement) {
     player.pause();
+    if (player.src.startsWith("blob:")) URL.revokeObjectURL(player.src);
     player.removeAttribute("src");
     player.load();
   }
@@ -172,7 +175,7 @@ function App() {
     )
       return;
     const remaining = player.duration - player.currentTime;
-    if (!Number.isFinite(remaining) || remaining > 15) {
+    if (!Number.isFinite(remaining) || remaining > prefetchSeconds) {
       cancelPreparation();
       return;
     }
@@ -219,6 +222,7 @@ function App() {
     spare.load();
   }
   const playback = useRef(0);
+  const autoPlayOnLoad = useRef<string | null>(null);
   async function refresh() {
     try {
       const data = await window.runtime.library();
@@ -378,7 +382,8 @@ function App() {
       if (ref.current) ref.current.volume = muted ? 0 : volume / 100;
   }, [muted, volume]);
   async function start(items: Track[], position: number) {
-    if (!items[position]) return;
+    if (!items[position] || autoPlayOnLoad.current === items[position].id)
+      return;
     const extending =
       items !== queue &&
       items.length === queue.length + 1 &&
@@ -406,6 +411,10 @@ function App() {
       items[position].id,
     ].slice(-50);
     const token = ++playback.current;
+    window.runtime.cancelPlay();
+    autoPlayOnLoad.current = items[position].id;
+    setPlaying(false);
+    setLoading(true);
     const ready = prepared.current;
     const spare = standby().current!;
     const usePrepared =
@@ -434,7 +443,6 @@ function App() {
         ? Math.ceil(player.duration)
         : (items[position].duration ?? 0),
     );
-    setLoading(true);
     setMessage("");
     try {
       let response = usePrepared ? await ready.request : undefined;
@@ -446,21 +454,41 @@ function App() {
         setMessage(response.error);
         return;
       }
-      for (const source of response.sources) {
-        if (token !== playback.current) return;
-        if (player.src !== source) player.src = source;
-        try {
-          await player.play();
-          return;
-        } catch (error) {
-          if (token !== playback.current) return;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        for (const source of response.sources) {
           if (
-            error instanceof DOMException &&
-            error.name === "NotAllowedError"
-          ) {
-            setMessage("Pulsa Reproducir para iniciar el audio.");
+            token !== playback.current ||
+            autoPlayOnLoad.current !== items[position].id
+          )
             return;
+          if (player.src !== source) {
+            if (player.src.startsWith("blob:")) URL.revokeObjectURL(player.src);
+            player.src = source;
           }
+          try {
+            await player.play();
+            return;
+          } catch (error) {
+            if (token !== playback.current) return;
+            if (
+              error instanceof DOMException &&
+              error.name === "NotAllowedError"
+            ) {
+              setMessage("Pulsa Reproducir para iniciar el audio.");
+              return;
+            }
+          }
+        }
+        if (
+          attempt ||
+          !response.sources.some((url) => url.startsWith("https:"))
+        )
+          break;
+        response = await window.runtime.play(items[position].id, true);
+        if (token !== playback.current) return;
+        if ("error" in response) {
+          setMessage(response.error);
+          return;
         }
       }
       setMessage(
@@ -470,7 +498,10 @@ function App() {
       if (token === playback.current)
         setMessage("No se pudo iniciar el audio. Inténtalo de nuevo.");
     } finally {
-      if (token === playback.current) setLoading(false);
+      if (token === playback.current) {
+        autoPlayOnLoad.current = null;
+        setLoading(false);
+      }
     }
   }
   function move(offset: number) {
@@ -511,9 +542,11 @@ function App() {
       repeated.current = mode === "repeat_once";
       player.currentTime = 0;
       lastTime.current = 0;
-      await player
-        .play()
-        .catch(() => setMessage("No se pudo repetir la canción."));
+      const token = playback.current;
+      await player.play().catch(() => {
+        if (token === playback.current && player.paused)
+          setMessage("No se pudo repetir la canción.");
+      });
     } else if (next >= 0) void start(queue, next);
     else if (autoplay) {
       const task = prepareRadio();
@@ -526,26 +559,42 @@ function App() {
   }
   function pause() {
     const player = activePlayer.current.current!;
-    if (loading) {
+    if (autoPlayOnLoad.current) {
       playback.current++;
+      autoPlayOnLoad.current = null;
       window.runtime.cancelPlay();
       window.runtime.cancelPrepare();
       cancelPreparation();
       release(player);
       setLoading(false);
+      setPlaying(false);
     } else player.pause();
   }
   function play() {
     const player = activePlayer.current.current!;
-    if (!current || loading || !player.paused) return;
+    if (!current || autoPlayOnLoad.current || !player.paused) return;
     if (!player.src || player.error) void start(queue, index);
-    else
-      void player
-        .play()
-        .catch(() => setMessage("No se pudo reanudar la pista."));
+    else {
+      const token = playback.current;
+      void player.play().catch(() => {
+        if (token === playback.current && player.paused)
+          setMessage("No se pudo reanudar la pista.");
+      });
+    }
+  }
+  function selectTrack(items: Track[], position: number) {
+    const track = items[position];
+    if (!track || autoPlayOnLoad.current === track.id) return;
+    if (
+      current?.id === track.id &&
+      (playing || (index === position && sameQueue))
+    )
+      toggle();
+    else void start(items, position);
   }
   function toggle() {
-    if (loading || !activePlayer.current.current?.paused) pause();
+    if (autoPlayOnLoad.current || !activePlayer.current.current?.paused)
+      pause();
     else play();
   }
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
@@ -1099,7 +1148,13 @@ function App() {
             <div className="view-title">
               {list?.cover && (
                 <span className="mini">
-                  <img src={list.cover} alt="Portada de playlist" />
+                  <img
+                    src={list.cover}
+                    width={44}
+                    height={44}
+                    decoding="async"
+                    alt="Portada de playlist"
+                  />
                 </span>
               )}
               <h2>
@@ -1219,76 +1274,80 @@ function App() {
                           : "Descarga una pista para escucharla sin conexión."}
                   </p>
                 )}
-              {!panel &&
-                !pending &&
-                !(result && "error" in result) &&
-                visible.map((entry, i) => {
-                  const video = tracks[i];
-                  const position = positions[i];
-                  const selected = video && current?.id === video.id;
-                  return (
-                    <div className="track-row" key={i}>
-                      <button
-                        disabled={!video}
-                        className="track-button"
-                        aria-pressed={!!selected}
-                        onClick={() =>
-                          selected &&
-                          (playing ||
-                            loading ||
-                            (index === position && sameQueue))
-                            ? toggle()
-                            : void start(playable, position)
-                        }
-                      >
-                        <Artwork track={video} />
-                        <span className="grow">
-                          {entry.title}
-                          <small>
-                            {entry.channel}
-                            {entry.id === null &&
-                              video &&
-                              " · " + video.channel}
-                            {video &&
-                              "category" in video &&
-                              video.category === "video" &&
-                              " · Video"}
-                          </small>
-                        </span>
-                        <span className="time">
-                          {video?.duration
-                            ? time(video.duration)
-                            : entry.id === null
-                              ? time(entry.durationMs / 1000)
-                              : "—"}
-                        </span>
-                        {video && (selected && playing ? <Pause /> : <Play />)}
-                      </button>
-                      {video && localLists.length > 0 && (
-                        <select
-                          aria-label={"Añadir a playlist " + video.title}
-                          value=""
-                          onChange={(e) =>
-                            void addTrack(Number(e.target.value), video)
-                          }
+              {!panel && !pending && !(result && "error" in result) && (
+                <Rows
+                  count={visible.length}
+                  height={list?.source === "spotify" ? 92 : 60}
+                  render={(i) => {
+                    const entry = visible[i];
+                    const video = tracks[i];
+                    const position = positions[i];
+                    const selected = video && current?.id === video.id;
+                    return (
+                      <div className="track-row" key={i}>
+                        <button
+                          disabled={!video}
+                          className="track-button"
+                          aria-pressed={!!selected}
+                          onClick={() => selectTrack(playable, position)}
                         >
-                          <option value="" disabled>
-                            + Playlist
-                          </option>
-                          {localLists.map((item) => (
-                            <option key={item.id} value={item.id}>
-                              {item.name}
+                          <Artwork track={video} />
+                          <span className="grow">
+                            {entry.title}
+                            <small>
+                              {entry.channel}
+                              {entry.id === null &&
+                                video &&
+                                " · " + video.channel}
+                              {video &&
+                                "category" in video &&
+                                video.category === "video" &&
+                                " · Video"}
+                            </small>
+                          </span>
+                          <span className="time">
+                            {video?.duration
+                              ? time(video.duration)
+                              : entry.id === null
+                                ? time(entry.durationMs / 1000)
+                                : "—"}
+                          </span>
+                          {video &&
+                            (selected && loading ? (
+                              <LoaderCircle className="spin" />
+                            ) : selected && playing ? (
+                              <Pause />
+                            ) : (
+                              <Play />
+                            ))}
+                        </button>
+                        {video && localLists.length > 0 && (
+                          <select
+                            aria-label={"Añadir a playlist " + video.title}
+                            value=""
+                            onChange={(e) =>
+                              void addTrack(Number(e.target.value), video)
+                            }
+                          >
+                            <option value="" disabled>
+                              + Playlist
                             </option>
-                          ))}
-                        </select>
-                      )}
-                      {video && downloadControl(video)}
-                      {entry.id === null && (
-                        <div className="versions">{versions(entry, i)}</div>
-                      )}
-                    </div>
-                  );
-                })}
+                            {localLists.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        {video && downloadControl(video)}
+                        {entry.id === null && (
+                          <div className="versions">{versions(entry, i)}</div>
+                        )}
+                      </div>
+                    );
+                  }}
+                />
+              )}
             </section>
           </>
         )}
@@ -1357,17 +1416,26 @@ function App() {
             ref={ref}
             preload="auto"
             onPlaying={(e) => {
-              if (e.currentTarget === activePlayer.current.current)
+              if (
+                e.currentTarget === activePlayer.current.current &&
+                !e.currentTarget.paused
+              )
                 setPlaying(true);
             }}
             onPause={(e) => {
-              if (e.currentTarget === activePlayer.current.current)
+              if (
+                e.currentTarget === activePlayer.current.current &&
+                e.currentTarget.paused
+              )
                 setPlaying(false);
             }}
             onSeeking={(e) => {
               if (e.currentTarget !== activePlayer.current.current) return;
               lastTime.current = e.currentTarget.currentTime;
-              if (e.currentTarget.duration - e.currentTarget.currentTime > 15)
+              if (
+                e.currentTarget.duration - e.currentTarget.currentTime >
+                prefetchSeconds
+              )
                 cancelPreparation();
             }}
             onTimeUpdate={(e) => recordTime(e.currentTarget)}
@@ -1421,13 +1489,20 @@ function App() {
             </IconButton>
             <button
               className="play-button"
+              aria-busy={loading}
               disabled={!current}
               aria-label={
                 loading ? "Cancelar" : playing ? "Pausar" : "Reproducir"
               }
               onClick={toggle}
             >
-              {playing ? <Pause /> : <Play />}
+              {loading ? (
+                <LoaderCircle className="spin" />
+              ) : playing ? (
+                <Pause />
+              ) : (
+                <Play />
+              )}
             </button>
             <IconButton
               label="Siguiente"

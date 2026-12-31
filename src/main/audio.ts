@@ -6,6 +6,7 @@ import {
   type IpcMainEvent,
   type IpcMainInvokeEvent,
 } from "electron";
+import { MemoryCache } from "./cache";
 import { runYtDlp, jsRuntime, ffmpegPath as ffmpeg } from "./tools";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -36,7 +37,7 @@ export type Playback = { sources: string[] } | { error: string };
 function audioSources(raw: string): string[] {
   const formats: unknown = JSON.parse(raw);
   if (!Array.isArray(formats)) return [];
-  const sources = new Map<string, string>();
+  const sources = new Map<string, { url: string; score: number }>();
   for (const item of formats as unknown[]) {
     if (!item || typeof item !== "object") continue;
     const format = item as Record<string, unknown>;
@@ -50,10 +51,23 @@ function audioSources(raw: string): string[] {
     )
       continue;
     const url = URL.parse(format.url);
-    if (url?.protocol === "https:" && url.hostname.endsWith(".googlevideo.com"))
-      sources.set(format.acodec, url.href);
+    if (
+      url?.protocol !== "https:" ||
+      !url.hostname.endsWith(".googlevideo.com")
+    )
+      continue;
+    const opus = format.ext === "webm" && format.acodec === "opus";
+    const aac = format.ext === "m4a" && format.acodec.startsWith("mp4a");
+    if (!opus && !aac) continue;
+    const bitrate = typeof format.abr === "number" ? format.abr : 0;
+    const score = (opus ? 1 : 0) + Math.min(bitrate, 160);
+    const key = opus ? "opus" : "aac";
+    if (score > (sources.get(key)?.score ?? -1))
+      sources.set(key, { url: url.href, score });
   }
-  return [...sources.values()].reverse();
+  return [...sources.values()]
+    .sort((a, b) => b.score - a.score)
+    .map((item) => item.url);
 }
 const run = promisify(execFile);
 function extract(id: string, args: string[], signal: AbortSignal) {
@@ -137,6 +151,7 @@ export async function registerAudio(win: BrowserWindow, store: Store) {
   const trusted = (e: IpcMainEvent | IpcMainInvokeEvent) =>
     e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
   const jobs = new Map<string, AbortController>();
+  const streams = new MemoryCache<string[]>(96);
   let play: AbortController | undefined;
   let preparation: AbortController | undefined;
   protocol.handle("hiromusic", async (req) => {
@@ -190,8 +205,18 @@ export async function registerAudio(win: BrowserWindow, store: Store) {
   });
   ipcMain.handle(
     "audio:play",
-    async (e, id: unknown, prepare: unknown = false): Promise<Playback> => {
-      if (!trusted(e) || !valid(id) || typeof prepare !== "boolean")
+    async (
+      e,
+      id: unknown,
+      prepare: unknown = false,
+      refresh: unknown = false,
+    ): Promise<Playback> => {
+      if (
+        !trusted(e) ||
+        !valid(id) ||
+        typeof prepare !== "boolean" ||
+        typeof refresh !== "boolean"
+      )
         return { error: "Pista inválida." };
       const controller = new AbortController();
       if (prepare) {
@@ -203,12 +228,20 @@ export async function registerAudio(win: BrowserWindow, store: Store) {
       }
       try {
         if (await exists(id)) return { sources: [local(id)] };
+        controller.signal.throwIfAborted();
+        if (refresh) streams.delete(id);
+        const cached = streams.get(id);
+        if (cached) return { sources: cached };
         const { stdout } = await extract(
           id,
           [
             "--skip-download",
+            "--no-warnings",
+            "--no-check-formats",
+            "--extractor-args",
+            "youtube:skip=hls,dash",
             "--print",
-            "%(formats.:.{url,acodec,vcodec,protocol,ext,has_drm})j",
+            "%(formats.:.{url,acodec,vcodec,protocol,ext,has_drm,abr})j",
           ],
           controller.signal,
         );
@@ -217,6 +250,14 @@ export async function registerAudio(win: BrowserWindow, store: Store) {
           return {
             error: "Este vídeo no ofrece audio compatible con Hiro Music.",
           };
+        controller.signal.throwIfAborted();
+        const expires = Math.min(
+          ...sources.map((source) => {
+            const seconds = Number(new URL(source).searchParams.get("expire"));
+            return seconds > 0 ? seconds * 1000 - 60000 : Infinity;
+          }),
+        );
+        streams.set(id, sources, expires);
         return { sources };
       } catch (error) {
         if (controller.signal.aborted)
