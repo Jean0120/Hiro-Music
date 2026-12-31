@@ -1,0 +1,69 @@
+# Dependencias, compilaciones y herramientas locales
+node_modules/
+.tools/
+out/
+release/
+dist/
+build/
+coverage/
+.cache/
+.vite/
+.npm/
+.pnpm-store/
+.eslintcache
+.prettier-cache
+*.tsbuildinfo
+__pycache__/
+*.pyc
+Cache/
+Code Cache/
+GPUCache/
+Service Worker/
+logs/
+*.log
+*.log.*
+*.tmp
+*.bak
+Thumbs.db
+.DS_Store
+
+# Configuración privada
+.env
+.env.*
+.npmrc
+*.pem
+*.key
+*.pfx
+credentials*.json
+secrets/
+
+# Biblioteca, descargas y perfiles de Electron
+downloads/
+Downloads/
+descargas/
+Descargas/
+audio-downloads/
+downloaded-audio/
+userData/
+user-data/
+userdata/
+AppData/
+profiles/
+Local Storage/
+Session Storage/
+IndexedDB/
+Cookies*
+*.sqlite*
+*.db
+*.db-*
+*.mp3
+*.m4a
+*.aac
+*.wav
+*.flac
+*.ogg
+*.opus
+*.webm
+*.mp4
+*.wma
+*.lrc

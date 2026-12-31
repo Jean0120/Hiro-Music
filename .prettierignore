@@ -1,0 +1,7 @@
+out/
+release/
+.tools/
+package-lock.json
+Documentación/
+.codex/
+AGENTS.md
