@@ -1,3 +1,4 @@
+import { isApproved } from "./access";
 import { desktopCapturer, ipcMain, type BrowserWindow } from "electron";
 import { execFile } from "node:child_process";
 import { Shazam, s16LEToSamplesArray } from "shazam-api";
@@ -81,7 +82,8 @@ export function registerRecognition(win: BrowserWindow) {
   const session = contents.session;
   session.setPermissionRequestHandler((sender, permission, allow, details) => {
     allow(
-      sender === contents &&
+      isApproved(win) &&
+        sender === contents &&
         details.isMainFrame &&
         (permission === "display-capture" ||
           (permission === "media" &&
@@ -92,6 +94,7 @@ export function registerRecognition(win: BrowserWindow) {
   });
   session.setDisplayMediaRequestHandler(async (request, respond) => {
     if (
+      !isApproved(win) ||
       request.frame !== contents.mainFrame ||
       !request.userGesture ||
       !request.audioRequested ||
@@ -108,6 +111,7 @@ export function registerRecognition(win: BrowserWindow) {
     "music:identify",
     async (event, bytes: unknown): Promise<Recognition> => {
       if (
+        !isApproved(win) ||
         event.sender !== contents ||
         event.senderFrame !== contents.mainFrame ||
         !ArrayBuffer.isView(bytes) ||

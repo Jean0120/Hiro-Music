@@ -19,6 +19,7 @@ import {
 import type { Track } from "../../main/audio";
 import type { Playlist } from "../../main/store";
 import fullLogo from "../../assets/hiro-logo-full.jpeg";
+import { RefreshCw } from "lucide-react";
 import { MoreHorizontal } from "lucide-react";
 import { Rows } from "./Rows";
 import { Lyrics } from "./Lyrics";
@@ -92,6 +93,7 @@ type LibraryProps = {
   downloads: Track[];
   favorites: Track[];
   active: number | null;
+  onAdmin?: () => void;
   onLibrary: () => void;
   onList: (id: number) => void;
   onManage: (list: Playlist, action: "edit" | "remove" | "add") => void;
@@ -106,6 +108,7 @@ export function Sidebar({
   downloads,
   favorites,
   active,
+  onAdmin,
   onLibrary,
   onList,
   onManage,
@@ -363,6 +366,11 @@ export function Sidebar({
           </>
         )}
       </nav>
+      {onAdmin && (
+        <button className="pill" onClick={onAdmin}>
+          Administración
+        </button>
+      )}
       <button className="pill import-link" onClick={onImport}>
         <ListMusic />
         Importar playlist
@@ -375,17 +383,23 @@ export function UserControls({
   message,
   downloads,
   busy,
+  openProfile,
   openLibrary,
   toggleRight,
 }: {
   message: string;
   downloads: number;
   busy: boolean;
+  openProfile: () => void;
   openLibrary: () => void;
   toggleRight: () => void;
 }) {
   const [menu, setMenu] = useState<"profile" | "alerts" | null>(null);
   const [details, setDetails] = useState(false);
+  const [minimize, setMinimize] = useState(true);
+  useEffect(() => {
+    void window.runtime.traySettings().then(setMinimize);
+  }, []);
   const container = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menu) return;
@@ -443,6 +457,29 @@ export function UserControls({
             </>
           ) : (
             <>
+              <button
+                className="pill"
+                onClick={() => {
+                  setMenu(null);
+                  openProfile();
+                }}
+              >
+                Mi perfil
+              </button>
+              <h3>Ajustes</h3>
+              <label className="tray-setting">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={minimize}
+                  onChange={(e) => {
+                    void window.runtime
+                      .traySettings(e.target.checked)
+                      .then(setMinimize);
+                  }}
+                />
+                Minimizar a la bandeja del sistema al cerrar
+              </label>
               <h3>Acerca de Hiro Music</h3>
               <img className="full-logo" src={fullLogo} alt="Hiro Music" />
               <button className="pill" onClick={() => setDetails(!details)}>
@@ -468,21 +505,39 @@ export function Shelf({
   onTrack,
   hover,
   quick = false,
+  refresh,
+  busy,
 }: {
   title: string;
   items: Track[];
   onTrack: (items: Track[], index: number) => void;
   hover: (id?: string) => void;
   quick?: boolean;
+  refresh?: () => void;
+  busy?: boolean;
 }) {
   const row = useRef<HTMLDivElement>(null);
   if (!items.length) return null;
   return (
     <div className="shelf">
+      {quick && (
+        <div className="panel-head">
+          <h2>{title}</h2>
+        </div>
+      )}
       {!quick && (
         <div className="panel-head">
           <h2>{title}</h2>
           <div className="controls">
+            {refresh && (
+              <IconButton
+                label="Actualizar recomendaciones"
+                onClick={refresh}
+                disabled={busy}
+              >
+                <RefreshCw />
+              </IconButton>
+            )}
             <IconButton
               label={"Anterior en " + title}
               onClick={() =>

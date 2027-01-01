@@ -1,3 +1,4 @@
+import { isApproved } from "./access";
 import {
   ipcMain,
   shell,
@@ -36,7 +37,9 @@ async function youtube(id: string, signal: AbortSignal) {
 export function registerPlaylists(win: BrowserWindow, store: Store) {
   let active: AbortController | undefined;
   const trusted = (e: IpcMainInvokeEvent) =>
-    e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
+    isApproved(win) &&
+    e.sender === win.webContents &&
+    e.senderFrame === win.webContents.mainFrame;
   const matching = new AbortController();
   const pending = new Map<string, SpotifyEntry>();
   let running = false;

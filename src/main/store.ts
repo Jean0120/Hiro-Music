@@ -33,6 +33,9 @@ export type Playlist = {
   link: string | null;
   cover?: string;
   entries: Entry[];
+  cloudId?: string;
+  public?: boolean;
+  code?: string;
 };
 export type Library = { downloads: Track[]; playlists: Playlist[] };
 export const validId = (value: unknown): value is string =>

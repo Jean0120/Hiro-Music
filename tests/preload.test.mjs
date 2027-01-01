@@ -1,3 +1,4 @@
+import { signIn } from "./account-fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -43,6 +44,7 @@ test(
     });
     try {
       const page = await app.firstWindow();
+      await signIn(app, page);
       const third = "abcdefghijm";
       const radioFolder = join(root, "downloads", third);
       mkdirSync(radioFolder);
@@ -158,6 +160,16 @@ test(
           () => globalThis.document.querySelector("audio").src,
         ),
         "",
+      );
+      await page.evaluate(() =>
+        globalThis.mediaActions.get("seekto")({
+          action: "seekto",
+          seekTime: 12,
+        }),
+      );
+      await page.waitForFunction(
+        () =>
+          globalThis.document.querySelectorAll("audio")[1].currentTime >= 12,
       );
       await action("pause");
       await state(second, false);
@@ -329,6 +341,10 @@ test(
       await page.locator(".play-button[aria-busy=true] .spin").waitFor();
       await rows.first().click();
       await state(first, true);
+      await page.locator(".brand").click();
+      await page.getByText("Escuchado recientemente").waitFor();
+      await page.reload();
+      await page.getByText("Escuchado recientemente").waitFor();
     } finally {
       await app.close();
     }

@@ -1,3 +1,4 @@
+import { signIn } from "./account-fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { _electron as electron } from "playwright-core";
@@ -9,7 +10,10 @@ test(
     const app = await electron.launch({
       args: [
         ".",
-        "--user-data-dir=" + globalThis.process.cwd() + "/.tools/test-window",
+        "--user-data-dir=" +
+          globalThis.process.cwd() +
+          "/.tools/test-window-" +
+          Date.now(),
       ],
       timeout: 12000,
     });
@@ -17,7 +21,8 @@ test(
     app.context().on("weberror", (error) => errors.push(error.error().message));
     try {
       const page = await app.firstWindow({ timeout: 8000 });
-      page.setDefaultTimeout(5000);
+      page.setDefaultTimeout(8000);
+      await signIn(app, page);
       await page
         .getByRole("heading", { name: "Hiro Music", exact: true })
         .waitFor();
@@ -143,8 +148,19 @@ test(
       const footer = page.locator("footer");
       const before = await footer.boundingBox();
       assert.deepEqual(await footer.boundingBox(), before);
+      await click("Ecualizador");
+      await page.getByRole("switch", { name: "Activar ecualizador" }).check();
+      const preset = page.getByRole("combobox", { name: "Preajuste" });
+      await preset.selectOption("Bass Boost");
+      const band = page.getByRole("slider", { name: "60 Hz" });
+      assert.equal(await band.inputValue(), "8");
+      await band.press("ArrowUp");
+      assert.equal(await preset.inputValue(), "Personalizado");
+      await click("Restablecer");
+      assert.equal(await band.inputValue(), "0");
+      await page.getByRole("button", { name: "Cerrar", exact: true }).click();
       await click("Abrir biblioteca");
-      await click("Importar playlist");
+      await page.locator(".import-link").click();
       const link = page.getByRole("textbox", { name: "Enlace de playlist" });
       await link.fill(
         "https://open.spotify.com/playlist/1234567890123456789012",
@@ -173,6 +189,11 @@ test(
           )),
       );
       const child = app.process();
+      await page.evaluate(() => globalThis.runtime.traySettings(true));
+      await win.evaluate((w) => w.close());
+      assert.equal(await win.evaluate((w) => w.isVisible()), false);
+      await win.evaluate((w) => w.show());
+      await page.evaluate(() => globalThis.runtime.traySettings(false));
       const closed = app.waitForEvent("close", { timeout: 5000 });
       await win.evaluate((w) => w.close());
       await closed;

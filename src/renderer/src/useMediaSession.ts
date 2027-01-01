@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
+import logo from "../../assets/hiro-logo-simple.jpeg";
 import type { Track } from "../../main/audio";
 
 type Controls = {
+  seekto: (seconds: number) => void;
   play: () => void;
   pause: () => void;
   nexttrack: () => void;
@@ -22,6 +24,7 @@ export function useMediaSession(
     const session = navigator.mediaSession;
     if (!session || !hasTrack) return;
     const actions: (keyof Controls)[] = [
+      "seekto",
       "play",
       "pause",
       "nexttrack",
@@ -29,7 +32,12 @@ export function useMediaSession(
     ];
     const registered = actions.filter((action) => {
       try {
-        session.setActionHandler(action, () => latest.current[action]());
+        session.setActionHandler(action, (details) => {
+          if (action === "seekto") {
+            if (details.seekTime !== undefined)
+              latest.current.seekto(details.seekTime);
+          } else latest.current[action]();
+        });
         return true;
       } catch {
         return false;
@@ -47,6 +55,14 @@ export function useMediaSession(
         title: track.title,
         artist: track.channel,
         album: "Hiro Music",
+        artwork: [
+          {
+            src:
+              "artwork" in track && typeof track.artwork === "string"
+                ? track.artwork
+                : new URL(logo, location.href).href,
+          },
+        ],
       });
   }, [track]);
   useEffect(() => {

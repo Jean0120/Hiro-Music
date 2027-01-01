@@ -1,3 +1,4 @@
+import { isApproved } from "./access";
 import {
   ipcMain,
   type BrowserWindow,
@@ -139,6 +140,7 @@ async function fetchCandidates(
 export function registerSearch(win: BrowserWindow, store: Store) {
   let active: AbortController | undefined;
   const trusted = (event: IpcMainEvent | IpcMainInvokeEvent) =>
+    isApproved(win) &&
     event.sender === win.webContents &&
     event.senderFrame === win.webContents.mainFrame;
   let auxiliary: AbortController | undefined;

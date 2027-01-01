@@ -43,12 +43,14 @@ async function capture(system: boolean, signal: AbortSignal) {
 export function Identify({
   close,
   lists,
+  add,
   play,
   browse,
   create,
 }: {
   close: () => void;
   lists: Playlist[];
+  add: (list: Playlist, items: Track[]) => Promise<number>;
   play: (t: Track) => void;
   browse: (q: string) => void;
   create: () => void;
@@ -172,9 +174,7 @@ export function Identify({
                     key={list.id}
                     onClick={async () => {
                       try {
-                        const count = await window.runtime.addMany(list.id, [
-                          track,
-                        ]);
+                        const count = await add(list, [track]);
                         setMessage(
                           count
                             ? "Añadida a " + list.name

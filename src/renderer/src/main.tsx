@@ -34,6 +34,7 @@ import {
   Repeat,
   Repeat1,
   Radio,
+  SlidersVertical,
 } from "lucide-react";
 import {
   chooseRadio,
@@ -58,6 +59,8 @@ import fullLogo from "../../assets/hiro-logo-full.jpeg";
 import simpleLogo from "../../assets/hiro-logo-simple.jpeg";
 document.querySelector<HTMLLinkElement>('link[rel="icon"]')!.href = simpleLogo;
 import { Rows } from "./Rows";
+import { useHome } from "./home";
+import { useEqualizer } from "./Equalizer";
 import { useMediaSession } from "./useMediaSession";
 declare global {
   interface Window {
@@ -81,7 +84,27 @@ for (const key of Object.keys(localStorage)) {
     localStorage.setItem(mapped, value);
   localStorage.removeItem(key);
 }
-function App() {
+import { Account, ProfileEditor } from "./Account";
+import { Cloud, shareCode } from "./cloud";
+import { supabase } from "./supabase";
+import { Admin } from "./Admin";
+import { picture, type Profile } from "./supabase";
+function App({
+  profile,
+  refreshProfile,
+}: {
+  profile: Profile;
+  refreshProfile: () => void;
+}) {
+  const cloud = useMemo(() => new Cloud(profile.id), [profile.id]);
+  const [shared, setShared] = useState<Awaited<
+    ReturnType<Cloud["shared"]>
+  > | null>(null);
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [admin, setAdmin] = useState(false);
+  useEffect(() => {
+    if (profile.role !== "admin") setAdmin(false);
+  }, [profile.role]);
   const [management, setManagement] = useState<Management | null>(null);
   const [identifying, setIdentifying] = useState(false);
   const [collection, setCollection] = useState<Track[] | null>(null);
@@ -95,20 +118,42 @@ function App() {
   const [limited, setLimited] = useState<number | null>(null);
   const [busyList, setBusyList] = useState(false);
   const list = lists.find((item) => item.id === active);
-  const localLists = lists.filter((item) => item.source === "local");
+  const localLists = lists;
+  const previewRequest = useRef(0);
+  async function preview(value: string) {
+    const request = ++previewRequest.current;
+    const code = shareCode(value);
+    if (!code) return;
+    try {
+      const result = await cloud.shared(code);
+      if (request !== previewRequest.current) return;
+      setShared(result);
+      setMessage("");
+    } catch {
+      if (request === previewRequest.current)
+        setMessage("No se encontró una playlist pública con ese código.");
+    }
+  }
   async function submitList() {
     if (busyList) return;
     setBusyList(true);
     setMessage("");
     try {
+      if (panel === "import" && shareCode(link) && !shared) {
+        await preview(link);
+        return;
+      }
       const response =
         panel === "new"
-          ? { id: await window.runtime.create(name) }
-          : await window.runtime.importList(link, name);
+          ? { id: await cloud.save(name.trim()) }
+          : shared
+            ? { id: await cloud.save(name.trim() || shared.name, shared.items) }
+            : await window.runtime.importList(link, name);
       if ("error" in response) {
         setMessage(response.error);
         return;
       }
+      if (response.id > 0) cloud.markImport(response.id);
       await refresh();
       edit("");
       setActive(response.id);
@@ -126,7 +171,9 @@ function App() {
   }
   async function addTrack(id: number, track: Track) {
     try {
-      await window.runtime.add(id, track);
+      const target = lists.find((item) => item.id === id);
+      if (!target) return;
+      await cloud.add(target, [track]);
       await refresh();
       setMessage("Guardada en " + lists.find((item) => item.id === id)?.name);
     } catch {
@@ -140,6 +187,7 @@ function App() {
   const first = useRef<HTMLAudioElement>(null);
   const second = useRef<HTMLAudioElement>(null);
   const activePlayer = useRef(first);
+  const eq = useEqualizer(first, second);
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<RepeatMode>("off");
   const [autoplay, setAutoplay] = useState(true);
@@ -225,16 +273,69 @@ function App() {
   const autoPlayOnLoad = useRef<string | null>(null);
   async function refresh() {
     try {
-      const data = await window.runtime.library();
+      const data = await cloud.read();
+      setFavorites(data.favorites);
       setLibrary(data.downloads);
       setLists(data.playlists);
     } catch {
-      setMessage("No se pudo abrir la biblioteca.");
+      setMessage(
+        "No se pudo sincronizar la biblioteca. Tus datos locales se conservan.",
+      );
+      const backup = await window.runtime.library().catch(() => null);
+      if (backup) setLibrary(backup.downloads);
     }
   }
   useEffect(() => {
     void refresh();
-    return window.runtime.onUpdated(() => void refresh());
+    const unsub = window.runtime.onUpdated(() => void refresh());
+    let timer: number;
+    const changed = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void refresh(), 300);
+    };
+    const channel = supabase
+      .channel("library:" + profile.id)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "playlists",
+          filter: "user_id=eq." + profile.id,
+        },
+        changed,
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "playlist_tracks" },
+        changed,
+      )
+      .subscribe();
+    const onLink = (value: string) => {
+      void window.runtime.pendingLink();
+      openPanel("import");
+      setLink(value);
+      void preview(value);
+    };
+    const off = window.runtime.onLink(onLink);
+    void window.runtime.pendingLink().then((value) => {
+      if (value) onLink(value);
+    });
+    const players = [first.current, second.current];
+    return () => {
+      unsub();
+      off();
+      window.clearTimeout(timer);
+      void supabase.removeChannel(channel);
+      playback.current++;
+      window.runtime.cancelPlay();
+      window.runtime.cancelPrepare();
+      window.runtime.cancelWarm();
+      window.runtime.cancelSearch();
+      players.forEach((player) => {
+        if (player) release(player);
+      });
+    };
   }, []);
   useEffect(() => {
     setPicker(null);
@@ -243,7 +344,13 @@ function App() {
   async function choose(position: number, id: string) {
     if (!list) return;
     try {
+      const previous = list.entries[position];
       await window.runtime.choose(list.id, position, id);
+      await cloud.changeVersion(
+        list,
+        position,
+        previous.id === null ? previous.match?.selected?.id : previous.id,
+      );
       await refresh();
       setPicker(null);
       setMessage("");
@@ -292,12 +399,15 @@ function App() {
   const request = useRef(0);
   function edit(value: string) {
     setMessage("");
+    setShared(null);
+    previewRequest.current++;
     request.current++;
     if (pending) window.runtime.cancelSearch();
     setPending(false);
     setResult(null);
     setQuery(value);
     setHome(false);
+    setAdmin(false);
     setCollection(null);
     setCategory("Todo");
     setPicker(null);
@@ -307,9 +417,30 @@ function App() {
   }
   async function search(selected: SearchMode = mode, term = query) {
     if (!term.trim()) return;
+    if (
+      /^hiromusic:\/\/playlist\//i.test(term) ||
+      (/^[a-zA-Z0-9_-]{8,128}$/.test(term) && /[0-9_-]/.test(term))
+    ) {
+      openPanel("import");
+      setLink(term);
+      void preview(term);
+      return;
+    }
     const id = ++request.current;
     setPending(true);
     setResult(null);
+    const code = shareCode(term);
+    if (code) {
+      const match = await cloud.shared(code).catch(() => null);
+      if (id !== request.current) return;
+      if (match) {
+        openPanel("import");
+        setLink(term);
+        setShared(match);
+        setPending(false);
+        return;
+      }
+    }
     const response = await window.runtime.search(term, selected).catch(() => ({
       error: "No se pudo iniciar la búsqueda. Inténtalo de nuevo.",
     }));
@@ -377,6 +508,17 @@ function App() {
     const delta = now - lastTime.current;
     lastTime.current = now;
     setElapsed(Math.floor(now));
+    if (
+      navigator.mediaSession &&
+      Number.isFinite(player.duration) &&
+      player.duration > 0 &&
+      Math.floor(now) !== Math.floor(now - delta)
+    )
+      navigator.mediaSession.setPositionState({
+        position: Math.min(now, player.duration),
+        duration: player.duration,
+        playbackRate: player.playbackRate,
+      });
     if (
       !current ||
       player.paused ||
@@ -484,6 +626,7 @@ function App() {
             player.src = source;
           }
           try {
+            eq.resume();
             await player.play();
             return;
           } catch (error) {
@@ -499,7 +642,7 @@ function App() {
         }
         if (
           attempt ||
-          !response.sources.some((url) => url.startsWith("https:"))
+          !response.sources.some((url) => url.startsWith("hiromusic://stream/"))
         )
           break;
         response = await window.runtime.play(items[position].id, true);
@@ -617,6 +760,7 @@ function App() {
   }
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (
+      eq.panel ||
       identifying ||
       management ||
       event.defaultPrevented ||
@@ -649,7 +793,26 @@ function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+  const trayAction = useEffectEvent(
+    (action: "toggle" | "next" | "previous") => {
+      if (action === "toggle") toggle();
+      else move(action === "next" ? 1 : -1);
+    },
+  );
+  useEffect(() => window.runtime.onTray(trayAction), []);
+  useEffect(() => {
+    window.runtime.trayState(
+      current?.title ?? "",
+      current?.channel ?? "",
+      playing,
+    );
+  }, [current, playing]);
   useMediaSession(current, playing, {
+    seekto: (seconds) => {
+      const player = activePlayer.current.current!;
+      if (Number.isFinite(player.duration) && Number.isFinite(seconds))
+        player.currentTime = Math.max(0, Math.min(seconds, player.duration));
+    },
     play,
     pause,
     nexttrack: () => move(1),
@@ -669,41 +832,21 @@ function App() {
   >([]);
   const [cursor, setCursor] = useState(0);
   const [home, setHome] = useState(true);
-  const [discoveryLoaded, setDiscoveryLoaded] = useState(false);
+  const lastPlayed = useRef<number | null>(null);
 
   const [category, setCategory] = useState("Todo");
-  const [discovery, setDiscovery] = useState<Track[]>([]);
+
   const [rightView, setRightView] = useState<"now" | "lyrics" | "queue">("now");
   const [rightOpen, setRightOpen] = useState(true);
   const [drawer, setDrawer] = useState<"left" | "right" | null>(null);
-  const [favorites, setFavorites] = useState<Track[]>(() => {
-    try {
-      const data = JSON.parse(
-        localStorage.getItem("hiromusic:favorites") ?? "[]",
-      );
-      return Array.isArray(data)
-        ? data.filter(
-            (t) =>
-              t &&
-              typeof t.id === "string" &&
-              typeof t.title === "string" &&
-              typeof t.channel === "string",
-          )
-        : [];
-    } catch {
-      return [];
-    }
-  });
+  const [favorites, setFavorites] = useState<Track[]>([]);
   const favorite =
     !!current && favorites.some((item) => item.id === current.id);
-  function toggleFavorite() {
+  async function toggleFavorite() {
     if (!current) return;
-    const updated = favorite
-      ? favorites.filter((item) => item.id !== current.id)
-      : [current, ...favorites];
     try {
-      localStorage.setItem("hiromusic:favorites", JSON.stringify(updated));
-      setFavorites(updated);
+      await cloud.favorite(current, !favorite);
+      await refresh();
     } catch {
       setMessage("No se pudo guardar el favorito.");
     }
@@ -784,23 +927,6 @@ function App() {
       void search("all", "podcasts");
     } else setCategory(value);
   }
-  useEffect(() => {
-    let valid = true;
-    if (!discoveryLoaded && home && !result && !pending) {
-      void window.runtime
-        .search("pop latino", "songs")
-        .then((response) => {
-          if (valid && "entries" in response) {
-            setDiscovery(response.entries);
-            setDiscoveryLoaded(true);
-          }
-        })
-        .catch(() => {});
-    }
-    return () => {
-      valid = false;
-    };
-  }, [home, result, pending, discoveryLoaded]);
   const savedTracks = useMemo(
     () => [
       ...new Map(
@@ -821,6 +947,13 @@ function App() {
     ],
     [library, lists, favorites],
   );
+  const homeView =
+    !admin && home && !panel && !result && !pending && !list && !collection;
+  const dashboard = useHome(homeView, favorites, profile.id);
+  const discovery = dashboard.recommendations;
+  const hour = new Date().getHours();
+  const greeting =
+    hour < 12 ? "Buenos días" : hour < 19 ? "Buenas tardes" : "Buenas noches";
   const related = useMemo(
     () =>
       current
@@ -837,24 +970,7 @@ function App() {
         : [],
     [current, savedTracks, discovery, queue],
   );
-  const quickTracks = useMemo(
-    () =>
-      [
-        ...new Map(
-          [...savedTracks, ...discovery].map((item) => [item.id, item]),
-        ).values(),
-      ].slice(0, 8),
-    [savedTracks, discovery],
-  );
-  const recommendations = useMemo(
-    () =>
-      discovery.filter(
-        (item) => !quickTracks.some((entry) => entry.id === item.id),
-      ),
-    [quickTracks, discovery],
-  );
-  const homeView =
-    home && !panel && !result && !pending && !list && !collection;
+
   const versionDialog = useRef<HTMLDialogElement>(null);
   const selectedEntry = picker === null ? undefined : visible[picker];
   const options = selectedEntry?.id === null ? selectedEntry.match : undefined;
@@ -993,7 +1109,22 @@ function App() {
           >
             <Waves />
           </IconButton>
+          <button
+            className="profile-access"
+            onClick={() => setEditingProfile(true)}
+            aria-label="Mi perfil"
+          >
+            {picture(profile.avatar_url) && (
+              <img
+                src={picture(profile.avatar_url)}
+                referrerPolicy="no-referrer"
+                alt=""
+              />
+            )}
+            <span>{profile.display_name || profile.email}</span>
+          </button>
           <UserControls
+            openProfile={() => setEditingProfile(true)}
             message={message}
             downloads={library.length}
             busy={busyList || saving.length > 0}
@@ -1013,9 +1144,17 @@ function App() {
           />
         </div>
       </header>
+      {editingProfile && (
+        <ProfileEditor
+          profile={profile}
+          refresh={refreshProfile}
+          close={() => setEditingProfile(false)}
+        />
+      )}
       {management && (
         <PlaylistDialog
           {...management}
+          cloud={cloud}
           favorites={favorites}
           close={() => setManagement(null)}
           changed={(text) => {
@@ -1030,6 +1169,11 @@ function App() {
         <Identify
           close={() => setIdentifying(false)}
           lists={lists}
+          add={async (list, items) => {
+            const count = await cloud.add(list, items);
+            await refresh();
+            return count;
+          }}
           browse={browse}
           play={(track) => void start([track], 0)}
           create={() => openPanel("new")}
@@ -1057,6 +1201,15 @@ function App() {
           edit("");
           setActive(id);
         }}
+        onAdmin={
+          profile.role === "admin"
+            ? () => {
+                changePage();
+                edit("");
+                setAdmin(true);
+              }
+            : undefined
+        }
         onManage={(list, action) => setManagement({ list, action })}
         onCreate={() => openPanel("new")}
         onImport={() => openPanel("import")}
@@ -1082,29 +1235,52 @@ function App() {
         {homeView && (
           <div className="home-scroll">
             {message && <p role="alert">{message}</p>}
+            <h2 className="greeting">{greeting}</h2>
             <Shelf
-              title="Acceso rápido"
+              title="Escuchado recientemente"
               quick
-              items={quickTracks}
+              items={dashboard.recent}
               onTrack={start}
               hover={hover}
             />
-            {!quickTracks.length && (
+            {!dashboard.recent.length && (
               <div className="empty">
                 <img className="full-logo" src={fullLogo} alt="Hiro Music" />
                 <h2>Tu música</h2>
                 <p>Busca una canción o importa una playlist.</p>
+                <button
+                  className="pill accent"
+                  onClick={() => searchInput.current?.focus()}
+                >
+                  Buscar música
+                </button>
                 <button className="pill" onClick={() => openPanel("import")}>
                   Importar playlist
                 </button>
               </div>
             )}
             <Shelf
-              title="Recomendaciones"
-              items={recommendations}
+              title="Recomendado para ti"
+              items={dashboard.recommendations}
+              refresh={dashboard.refresh}
+              busy={dashboard.busy}
               onTrack={start}
               hover={hover}
             />
+            {dashboard.hasSeeds && !dashboard.recommendations.length && (
+              <p role="status">
+                {dashboard.busy
+                  ? "Buscando recomendaciones…"
+                  : dashboard.failed
+                    ? "No se pudieron cargar las recomendaciones."
+                    : "No hay sugerencias nuevas."}
+                {!dashboard.busy && (
+                  <button className="soft" onClick={dashboard.refresh}>
+                    Actualizar recomendaciones
+                  </button>
+                )}
+              </p>
+            )}
             {category === "Todo" && (
               <div className="shelf">
                 <div className="panel-head">
@@ -1134,14 +1310,15 @@ function App() {
             {savedTracks.length > 0 && (
               <Shelf
                 title="De tu biblioteca"
-                items={savedTracks}
+                items={savedTracks.slice(0, 24)}
                 onTrack={start}
                 hover={hover}
               />
             )}
           </div>
         )}
-        {!homeView && (
+        {admin && profile.role === "admin" && <Admin user={profile} />}
+        {!admin && !homeView && (
           <>
             {(query || result || pending) && (
               <div
@@ -1227,11 +1404,34 @@ function App() {
                       <input
                         aria-label="Enlace de playlist"
                         required
-                        placeholder="Enlace de YouTube o Spotify"
+                        placeholder="Enlace de YouTube, Spotify o código de Hiro Music"
                         value={link}
-                        onChange={(e) => setLink(e.target.value)}
+                        onChange={(e) => {
+                          previewRequest.current++;
+                          setShared(null);
+                          setLink(e.target.value);
+                        }}
                         disabled={busyList}
                       />
+                      {shareCode(link) && !shared && (
+                        <button
+                          className="pill"
+                          type="button"
+                          onClick={() => void preview(link)}
+                        >
+                          Ver playlist
+                        </button>
+                      )}
+                      {shared && (
+                        <div>
+                          <h3>{shared.name}</h3>
+                          {shared.items.slice(0, 100).map((track, i) => (
+                            <p key={i}>
+                              {track.title} · {track.channel}
+                            </p>
+                          ))}
+                        </div>
+                      )}
                       {link.includes("spotify.com") && (
                         <p>Usa el enlace de una playlist pública de Spotify.</p>
                       )}
@@ -1257,6 +1457,39 @@ function App() {
                         : "Importar"}
                   </button>
                 </form>
+              )}
+              {!panel && list?.cloudId && (
+                <div className="chips">
+                  <button
+                    className="pill"
+                    role="switch"
+                    aria-checked={!!list.public}
+                    onClick={async () => {
+                      try {
+                        await cloud.visibility(list, !list.public);
+                        await refresh();
+                      } catch {
+                        setMessage("No se pudo cambiar la privacidad.");
+                      }
+                    }}
+                  >
+                    {list.public ? "Pública" : "Privada"}
+                  </button>
+                  <button
+                    className="pill"
+                    disabled={!list.public || !list.code}
+                    onClick={async () => {
+                      try {
+                        await window.runtime.copyPlaylist(list.code!);
+                        setMessage("Enlace copiado.");
+                      } catch {
+                        setMessage("No se pudo copiar el enlace.");
+                      }
+                    }}
+                  >
+                    Compartir playlist
+                  </button>
+                </div>
               )}
               {!panel && list?.id === limited && (
                 <p role="status" className="secondary">
@@ -1433,18 +1666,25 @@ function App() {
           </>
         )}
       </dialog>
+      {eq.panel}
       <footer className="player">
         {[first, second].map((ref, slot) => (
           <audio
             key={slot}
             ref={ref}
             preload="auto"
+            crossOrigin="anonymous"
             onPlaying={(e) => {
               if (
                 e.currentTarget === activePlayer.current.current &&
                 !e.currentTarget.paused
-              )
+              ) {
                 setPlaying(true);
+                if (current && lastPlayed.current !== playback.current) {
+                  lastPlayed.current = playback.current;
+                  dashboard.remember(current);
+                }
+              }
             }}
             onPause={(e) => {
               if (
@@ -1587,6 +1827,13 @@ function App() {
         </div>
         <div className="tools">
           <IconButton
+            label="Ecualizador"
+            pressed={eq.enabled}
+            onClick={eq.open}
+          >
+            <SlidersVertical />
+          </IconButton>
+          <IconButton
             label="Autoplay / Radio"
             pressed={autoplay}
             onClick={() => {
@@ -1652,6 +1899,10 @@ function App() {
 }
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <Account>
+      {(profile, refresh) => (
+        <App key={profile.id} profile={profile} refreshProfile={refresh} />
+      )}
+    </Account>
   </StrictMode>,
 );

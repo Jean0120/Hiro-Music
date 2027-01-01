@@ -1,7 +1,9 @@
+import { isApproved, onLock } from "./access";
 import {
   app,
   ipcMain,
   protocol,
+  net,
   type BrowserWindow,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
@@ -14,6 +16,7 @@ import {
 } from "./streams";
 import { StreamWorker } from "./worker";
 import { runYtDlp, jsRuntime, ffmpegPath as ffmpeg } from "./tools";
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join } from "node:path";
@@ -155,7 +158,9 @@ export async function registerAudio(win: BrowserWindow, store: Store) {
     );
   const local = (id: string) => "hiromusic://audio/" + id;
   const trusted = (e: IpcMainEvent | IpcMainInvokeEvent) =>
-    e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
+    isApproved(win) &&
+    e.sender === win.webContents &&
+    e.senderFrame === win.webContents.mainFrame;
   const jobs = new Map<string, AbortController>();
   void connectPlayer().catch(() => {});
   const worker = new StreamWorker();
@@ -187,7 +192,38 @@ export async function registerAudio(win: BrowserWindow, store: Store) {
   });
   let play: AbortController | undefined;
   let preparation: AbortController | undefined;
+  const routes = new Map<string, string>();
+  function route(source: string) {
+    const key = "hiromusic://stream/" + randomUUID();
+    routes.set(key, source);
+    if (routes.size > 32) routes.delete(routes.keys().next().value!);
+    return key;
+  }
   protocol.handle("hiromusic", async (req) => {
+    if (!isApproved(win)) return new Response(null, { status: 403 });
+    const remote = routes.get(req.url);
+    if (remote) {
+      const range = req.headers.get("range");
+      const upstream = await net
+        .fetch(remote, {
+          signal: req.signal,
+          redirect: "error",
+          headers: range ? { range } : {},
+        })
+        .catch(() => null);
+      if (!upstream) return new Response(null, { status: 502 });
+      const headers = new Headers({ "Access-Control-Allow-Origin": "*" });
+      for (const key of [
+        "content-type",
+        "accept-ranges",
+        "content-length",
+        "content-range",
+      ]) {
+        const value = upstream.headers.get(key);
+        if (value) headers.set(key, value);
+      }
+      return new Response(upstream.body, { status: upstream.status, headers });
+    }
     const id = new URL(req.url).pathname.slice(1);
     if (!valid(id) || req.url !== local(id) || !(await exists(id)))
       return new Response(null, { status: 404 });
@@ -203,6 +239,7 @@ export async function registerAudio(win: BrowserWindow, store: Store) {
       });
     const headers = new Headers({
       "Content-Type": "audio/mpeg",
+      "Access-Control-Allow-Origin": "*",
       "Accept-Ranges": "bytes",
       "Content-Length": String(end - start + 1),
     });
@@ -286,7 +323,7 @@ export async function registerAudio(win: BrowserWindow, store: Store) {
             error: "Este vídeo no ofrece audio compatible con Hiro Music.",
           };
         controller.signal.throwIfAborted();
-        return { sources };
+        return { sources: sources.map(route) };
       } catch (error) {
         if (controller.signal.aborted)
           return { error: "Reproducción cancelada." };
@@ -341,6 +378,13 @@ export async function registerAudio(win: BrowserWindow, store: Store) {
       }
     },
   );
+  onLock(win, () => {
+    play?.abort();
+    preparation?.abort();
+    streams.cancelWarm();
+    routes.clear();
+    jobs.forEach((job) => job.abort());
+  });
   win.once("closed", () => {
     play?.abort();
     preparation?.abort();

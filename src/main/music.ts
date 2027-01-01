@@ -1,3 +1,4 @@
+import { isApproved } from "./access";
 import YTMusic from "ytmusic-api";
 import { ipcMain, type BrowserWindow } from "electron";
 import { validId, isTrack } from "./store";
@@ -27,7 +28,7 @@ async function fromLrc(track: Track): Promise<LyricsResult> {
   const request = async (path: string) => {
     const res = await fetch("https://lrclib.net/api/" + path + "?" + params, {
       signal: AbortSignal.timeout(4500),
-      headers: { "User-Agent": "Hiro Music/1.0.0 (personal desktop player)" },
+      headers: { "User-Agent": "Hiro Music/1.2.0 (personal desktop player)" },
       redirect: "error",
     });
     if (res.status === 404) return null;
@@ -77,6 +78,7 @@ export function registerLyrics(win: BrowserWindow) {
     "music:lyrics",
     async (event, track: unknown): Promise<LyricsResult> => {
       if (
+        !isApproved(win) ||
         event.sender !== win.webContents ||
         event.senderFrame !== win.webContents.mainFrame ||
         !isTrack(track)
@@ -105,6 +107,7 @@ export function registerLyrics(win: BrowserWindow) {
     "music:radio",
     async (event, track: unknown): Promise<Candidate[]> => {
       if (
+        !isApproved(win) ||
         event.sender !== win.webContents ||
         event.senderFrame !== win.webContents.mainFrame ||
         !isTrack(track) ||

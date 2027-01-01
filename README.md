@@ -10,7 +10,10 @@
 
 ## Características
 
-- **Biblioteca personal.** Interfaz negra y morada con buscador, biblioteca, panel de reproducción y controles fijos. Las playlists, preferencias y descargas se guardan localmente.
+- **Biblioteca personal.** Interfaz negra y morada con buscador, biblioteca, panel de reproducción y controles fijos. Las descargas se guardan en el equipo.
+- **Cuentas y acceso.** Crea una cuenta, confirma tu correo y espera la aprobación de un administrador. Si se revoca el acceso, Hiro Music detiene la reproducción.
+- **Biblioteca en la nube.** Sincroniza tus playlists y Tus Me Gusta entre dispositivos. La primera cuenta aprobada que abra la biblioteca migra las listas locales y conserva los originales. Comparte listas públicas con un enlace `hiromusic://playlist/<código>`.
+- **Controles de Windows.** Controla la reproducción desde la bandeja del sistema y ajusta el sonido con el ecualizador.
 - **Importación de playlists.** Pega un enlace de YouTube o de una playlist pública de Spotify. Para Spotify basta el enlace, sin Client ID ni Client Secret. Hiro Music lee título, artista y duración y busca el audio en YouTube.
 - **Versiones de estudio.** El modo **Canciones** prioriza el catálogo de YouTube Music y filtra videoclips, versiones en vivo y covers. Usa **Todo / Videos** para ampliar la búsqueda o **Cambiar versión** para elegir otra coincidencia.
 - **Reproducción rápida.** El reproductor prepara los primeros resultados y la siguiente pista de la cola. Reutiliza los enlaces recientes y reproduce el audio directamente. El tiempo de inicio depende de la conexión y de la disponibilidad del enlace.
@@ -30,9 +33,10 @@
 
 ## Instalación en Windows
 
-1. Abre [la última versión](https://github.com/Jean0120/Hiro-Music/releases/latest) y descarga `Hiro-Music-Setup-1.0.0-x64.exe` desde **Assets**.
+1. Abre [la última versión](https://github.com/Jean0120/Hiro-Music/releases/latest) y descarga `Hiro-Music-Setup-1.2.0-x64.exe` desde **Assets**.
 2. Ejecuta el instalador y abre **Hiro Music** desde el menú Inicio o el escritorio.
-3. Busca una canción o selecciona **Importar playlist** en la biblioteca.
+3. Inicia sesión con una cuenta aprobada. Si eres nuevo, crea una cuenta y confirma tu correo.
+4. Busca una canción o selecciona **Importar playlist** en la biblioteca.
 
 El instalador incluye las herramientas de reproducción y descarga. Windows puede mostrar una advertencia porque el ejecutable carece de firma digital. Para verificar el archivo, compara su SHA-256 con el de las notas de la versión.
 
@@ -46,7 +50,7 @@ El instalador incluye las herramientas de reproducción y descarga. Windows pued
 
 ## Desarrollo local
 
-Usa Windows x64, Node.js 24.16 o superior en la rama 24, npm y Python 3.14 con `pip`. Ejecuta estos comandos en la raíz del proyecto.
+Usa Windows x64, Node.js 24.16 o superior en la rama 24, npm y Python 3.14 con `pip`. Configura `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` en un archivo local `.env` con la URL y la clave pública del proyecto Supabase. El proyecto requiere las tablas `profiles`, `playlists` y `playlist_tracks` con RLS y Realtime. Ejecuta estos comandos en la raíz del proyecto.
 
 ```powershell
 npm install
@@ -70,7 +74,7 @@ La compilación se guarda en `out/` y el instalador de Windows en `release/`.
 | Área                    | Herramientas                                                  |
 | ----------------------- | ------------------------------------------------------------- |
 | Escritorio e interfaz   | Electron, Vite, React, TypeScript, Tailwind CSS               |
-| Biblioteca              | Node.js y SQLite                                              |
+| Biblioteca              | Node.js, SQLite y Supabase                                    |
 | Búsqueda y reproducción | `ytmusic-api`, `@distube/ytdl-core`, `youtubei.js` y `yt-dlp` |
 | Descarga y conversión   | `yt-dlp` y FFmpeg                                             |
 | Letras y reconocimiento | LRCLIB, YouTube Music y `shazam-api`                          |

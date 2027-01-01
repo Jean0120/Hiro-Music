@@ -5,7 +5,32 @@ import type { Track, AudioResult, Playback } from "../main/audio";
 import type { Library } from "../main/store";
 import type { LyricsResult } from "../main/music";
 import type { Recognition } from "../main/recognition";
+import type { Action } from "../main/tray";
 const runtime = {
+  copyPlaylist: (code: string): Promise<void> =>
+    ipcRenderer.invoke("playlist:copy", code),
+  pendingLink: (): Promise<string> => ipcRenderer.invoke("playlist:pending"),
+  onLink: (callback: (link: string) => void) => {
+    const listener = (_event: unknown, link: string) => callback(link);
+    ipcRenderer.on("playlist:link", listener);
+    return () => {
+      ipcRenderer.off("playlist:link", listener);
+    };
+  },
+  verifyAccess: (token: string, id: string): Promise<boolean> =>
+    ipcRenderer.invoke("account:verify", token, id),
+  lockAccess: (): Promise<void> => ipcRenderer.invoke("account:lock"),
+  traySettings: (value?: boolean): Promise<boolean> =>
+    ipcRenderer.invoke("tray:settings", value),
+  trayState: (title: string, artist: string, playing: boolean) =>
+    ipcRenderer.send("tray:state", title, artist, playing),
+  onTray: (callback: (action: Action) => void) => {
+    const listener = (_event: unknown, action: Action) => callback(action);
+    ipcRenderer.on("tray:action", listener);
+    return () => {
+      ipcRenderer.off("tray:action", listener);
+    };
+  },
   identify: (bytes: Uint8Array): Promise<Recognition> =>
     ipcRenderer.invoke("music:identify", bytes),
   lyrics: (track: Track): Promise<LyricsResult> =>

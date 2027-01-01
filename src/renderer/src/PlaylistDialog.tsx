@@ -69,12 +69,14 @@ export function PlaylistDialog({
   close,
   favorites,
   changed,
+  cloud,
 }: {
   list: Playlist;
   action: Management["action"];
   close: () => void;
   favorites: Track[];
   changed: (message: string) => void;
+  cloud: import("./cloud").Cloud;
 }) {
   const [name, setName] = useState(list.name);
   const [cover, setCover] = useState(list.cover ?? null);
@@ -97,10 +99,10 @@ export function PlaylistDialog({
     setBusy(true);
     setMessage("");
     try {
-      if (action === "edit") await window.runtime.edit(list.id, name, cover);
-      else if (action === "remove") await window.runtime.remove(list.id);
+      if (action === "edit") await cloud.edit(list, name, cover);
+      else if (action === "remove") await cloud.remove(list);
       else {
-        const count = await window.runtime.addMany(list.id, items);
+        const count = await cloud.add(list, items);
         setAdded((ids) => [...ids, ...items.map((t) => t.id)]);
         setChecks([]);
         setMessage(
@@ -108,7 +110,10 @@ export function PlaylistDialog({
             ? count + " añadidas a " + list.name
             : "Ya están en la playlist.",
         );
-        if (tab === "search") return;
+        if (tab === "search") {
+          changed("Canciones añadidas.");
+          return;
+        }
       }
       changed(
         action === "remove"
