@@ -1,3 +1,4 @@
+import type { PlayerClock } from "./nativeAudio";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MicVocal, Upload } from "lucide-react";
 import {
@@ -9,7 +10,7 @@ import {
 import type { LyricsResult } from "../../main/music";
 import type { Track } from "../../main/audio";
 
-function useLine(player: HTMLAudioElement | null, lines: LyricLine[]) {
+function useLine(player: PlayerClock | null, lines: LyricLine[]) {
   const [index, setIndex] = useState(-1);
   useEffect(() => {
     if (!player || !lines.length) {
@@ -62,7 +63,7 @@ export function Lyrics({
   expanded,
 }: {
   track?: Track;
-  player: HTMLAudioElement | null;
+  player: PlayerClock | null;
   expanded: boolean;
 }) {
   const id = track?.id;

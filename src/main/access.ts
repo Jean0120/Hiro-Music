@@ -18,6 +18,8 @@ export function trusted(
     e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame
   );
 }
+class AccessDeniedError extends Error {}
+
 export function registerAccess(win: BrowserWindow) {
   locks.set(win, new Set());
   let generation = 0;
@@ -44,6 +46,7 @@ export function registerAccess(win: BrowserWindow) {
       )
         return false;
       const revision = ++generation;
+      const wasApprovedForSameUser = approved.get(win) === id;
       const headers = {
         apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
         Authorization: "Bearer " + token,
@@ -55,12 +58,19 @@ export function registerAccess(win: BrowserWindow) {
           redirect: "error",
           signal: AbortSignal.timeout(10000),
         });
-        if (!result.ok) throw Error();
+        if (
+          result.status === 401 ||
+          result.status === 403 ||
+          result.status === 404
+        ) {
+          throw new AccessDeniedError();
+        }
+        if (!result.ok) throw Error("Transient status " + result.status);
         return result.json();
       };
       try {
         const user = await get("/auth/v1/user");
-        if (user.id !== id) throw Error();
+        if (user.id !== id) throw new AccessDeniedError();
         const rows = await get(
           "/rest/v1/profiles?select=id,status&id=eq." + id,
         );
@@ -70,10 +80,13 @@ export function registerAccess(win: BrowserWindow) {
           rows[0].id !== id ||
           rows[0].status !== "approved"
         )
-          throw Error();
+          throw new AccessDeniedError();
         approved.set(win, id);
         return true;
-      } catch {
+      } catch (err) {
+        if (!(err instanceof AccessDeniedError) && wasApprovedForSameUser) {
+          return revision === generation;
+        }
         if (revision === generation) lock();
         return false;
       }

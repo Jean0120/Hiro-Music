@@ -5,3 +5,6 @@ package-lock.json
 Documentación/
 .codex/
 AGENTS.md
+
+android/
+dist/

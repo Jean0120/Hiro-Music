@@ -64,6 +64,7 @@ export function Identify({
   const [adding, setAdding] = useState(false);
   const [message, setMessage] = useState("");
   const [system, setSystem] = useState(false);
+  const mobile = !!window.runtime.native;
   const attempt = useRef<AbortController | null>(null);
   useEffect(() => () => attempt.current?.abort(), []);
   async function listen(pc: boolean) {
@@ -74,7 +75,10 @@ export function Identify({
     attempt.current = controller;
     const { signal } = controller;
     try {
-      const bytes = await capture(pc, signal);
+      const bytes =
+        mobile && window.runtime.native
+          ? await window.runtime.native.recordMicrophone(signal, 7000)
+          : await capture(pc, signal);
       signal.throwIfAborted();
       setStatus("Identificando canción…");
       const match = await window.runtime.identify(bytes);
@@ -91,23 +95,37 @@ export function Identify({
       signal.throwIfAborted();
       const artist = normalize(match.artist.split(/[,;&]/)[0]);
       const title = normalize(match.title);
-      const candidate = matches.find(
-        (t) =>
-          normalize(t.title).replace(/ (official audio|audio oficial)$/, "") ===
-            title &&
-          (" " + normalize(t.channel) + " ").includes(" " + artist + " "),
-      );
+      const cleanTitle = (raw: string) =>
+        normalize(raw).replace(/ (official audio|audio oficial)$/, "");
+      const hasPhrase = (haystack: string, needle: string) =>
+        !!needle && (" " + haystack + " ").includes(" " + needle + " ");
+      const candidate =
+        matches.find(
+          (t) =>
+            cleanTitle(t.title) === title &&
+            hasPhrase(normalize(t.channel + " " + t.title), artist),
+        ) ??
+        matches.find(
+          (t) =>
+            hasPhrase(cleanTitle(t.title), title) &&
+            hasPhrase(normalize(t.channel + " " + t.title), artist),
+        ) ??
+        matches[0];
       setTrack(candidate);
       if (!candidate)
         setMessage(
           "No encontré una versión de estudio exacta. Puedes buscarla en Hiro Music.",
         );
-    } catch {
+    } catch (err) {
       if (!signal.aborted)
         setError(
-          pc
-            ? "No se pudo captar el audio del PC. Revisa el dispositivo de salida."
-            : "No se pudo acceder al micrófono. Revisa los permisos de Windows.",
+          mobile
+            ? err instanceof Error && /permiso|denegado/i.test(err.message)
+              ? err.message
+              : "No se pudo acceder al micrófono. Revisa el permiso de micrófono en Ajustes."
+            : pc
+              ? "No se pudo captar el audio del PC. Revisa el dispositivo de salida."
+              : "No se pudo acceder al micrófono. Revisa los permisos de Windows.",
         );
     } finally {
       if (!signal.aborted) setStatus("");
@@ -222,8 +240,9 @@ export function Identify({
             {!status && (
               <>
                 <p>
-                  Elige una fuente para escuchar 7 segundos. Solo se envía la
-                  huella acústica a Shazam.
+                  {mobile
+                    ? "Toca Micrófono para escuchar 7 segundos. El audio actual se pausará y solo se enviará la huella acústica a Shazam."
+                    : "Elige una fuente para escuchar 7 segundos. Solo se envía la huella acústica a Shazam."}
                 </p>
                 <div className="chips">
                   <button
@@ -233,10 +252,12 @@ export function Identify({
                     <Mic />
                     Micrófono
                   </button>
-                  <button className="pill" onClick={() => void listen(true)}>
-                    <Monitor />
-                    Audio del PC / Pestaña
-                  </button>
+                  {!mobile && (
+                    <button className="pill" onClick={() => void listen(true)}>
+                      <Monitor />
+                      Audio del PC / Pestaña
+                    </button>
+                  )}
                 </div>
               </>
             )}

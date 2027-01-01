@@ -196,21 +196,50 @@ export async function registerAudio(win: BrowserWindow, store: Store) {
   function route(source: string) {
     const key = "hiromusic://stream/" + randomUUID();
     routes.set(key, source);
-    if (routes.size > 32) routes.delete(routes.keys().next().value!);
+    if (routes.size > 256) routes.delete(routes.keys().next().value!);
     return key;
+  }
+  async function fetchGoogleVideoStream(
+    initialUrl: string,
+    range: string | null,
+    signal: AbortSignal,
+  ): Promise<Response | null> {
+    let target = initialUrl;
+    for (let hop = 0; hop <= 3; hop++) {
+      const res = await net
+        .fetch(target, {
+          signal,
+          redirect: "manual",
+          headers: range ? { range } : {},
+        })
+        .catch(() => null);
+      if (!res) return null;
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get("location");
+        if (!location) return null;
+        const nextUrl = URL.parse(location, target);
+        if (
+          !nextUrl ||
+          nextUrl.protocol !== "https:" ||
+          !nextUrl.hostname.endsWith(".googlevideo.com")
+        ) {
+          return null;
+        }
+        target = nextUrl.href;
+        continue;
+      }
+      return res;
+    }
+    return null;
   }
   protocol.handle("hiromusic", async (req) => {
     if (!isApproved(win)) return new Response(null, { status: 403 });
     const remote = routes.get(req.url);
     if (remote) {
+      routes.delete(req.url);
+      routes.set(req.url, remote);
       const range = req.headers.get("range");
-      const upstream = await net
-        .fetch(remote, {
-          signal: req.signal,
-          redirect: "error",
-          headers: range ? { range } : {},
-        })
-        .catch(() => null);
+      const upstream = await fetchGoogleVideoStream(remote, range, req.signal);
       if (!upstream) return new Response(null, { status: 502 });
       const headers = new Headers({ "Access-Control-Allow-Origin": "*" });
       for (const key of [

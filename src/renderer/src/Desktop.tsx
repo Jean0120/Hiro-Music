@@ -1,4 +1,11 @@
-import { useState, useRef, useEffect, type ReactNode } from "react";
+import type { PlayerClock } from "./nativeAudio";
+import {
+  useState,
+  useRef,
+  useEffect,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import {
   AudioLines,
   Bell,
@@ -70,7 +77,7 @@ export function IconButton({
 }: {
   label: string;
   children: ReactNode;
-  onClick: () => void;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
   disabled?: boolean;
   pressed?: boolean;
 }) {
@@ -283,16 +290,15 @@ export function Sidebar({
                 <IconButton
                   label={"Opciones de " + item.name}
                   pressed={menu?.id === item.id}
-                  onClick={() => {
-                    const rect =
-                      document.activeElement?.getBoundingClientRect();
+                  onClick={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
                     setMenu(
                       menu?.id === item.id
                         ? null
                         : {
                             id: item.id,
-                            x: rect?.left ?? 0,
-                            y: rect?.bottom ?? 0,
+                            x: rect.left,
+                            y: rect.bottom,
                           },
                     );
                   }}
@@ -398,7 +404,8 @@ export function UserControls({
   const [details, setDetails] = useState(false);
   const [minimize, setMinimize] = useState(true);
   useEffect(() => {
-    void window.runtime.traySettings().then(setMinimize);
+    if (window.runtime.electron)
+      void window.runtime.traySettings().then(setMinimize);
   }, []);
   const container = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -466,20 +473,24 @@ export function UserControls({
               >
                 Mi perfil
               </button>
-              <h3>Ajustes</h3>
-              <label className="tray-setting">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  checked={minimize}
-                  onChange={(e) => {
-                    void window.runtime
-                      .traySettings(e.target.checked)
-                      .then(setMinimize);
-                  }}
-                />
-                Minimizar a la bandeja del sistema al cerrar
-              </label>
+              {window.runtime.electron && (
+                <>
+                  <h3>Ajustes</h3>
+                  <label className="tray-setting">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={minimize}
+                      onChange={(e) => {
+                        void window.runtime
+                          .traySettings(e.target.checked)
+                          .then(setMinimize);
+                      }}
+                    />
+                    Minimizar a la bandeja del sistema al cerrar
+                  </label>
+                </>
+              )}
               <h3>Acerca de Hiro Music</h3>
               <img className="full-logo" src={fullLogo} alt="Hiro Music" />
               <button className="pill" onClick={() => setDetails(!details)}>
@@ -487,7 +498,8 @@ export function UserControls({
               </button>
               {details && (
                 <p id="versions">
-                  Electron {window.runtime.electron} · Chromium{" "}
+                  {window.runtime.electron &&
+                    "Electron " + window.runtime.electron + " · Chromium "}
                   {window.runtime.chromium}
                 </p>
               )}
@@ -601,7 +613,7 @@ export function NowPlaying({
   onView,
 }: {
   track?: Track;
-  player: HTMLAudioElement | null;
+  player: PlayerClock | null;
   related: Track[];
   onRelated: (index: number) => void;
   hover: (id?: string) => void;

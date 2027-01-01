@@ -121,6 +121,15 @@ function Login() {
     </form>
   );
 }
+function isExplicitAuthFailure(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const record = err as Record<string, unknown>;
+  const status = typeof record.status === "number" ? record.status : 0;
+  if (status === 401 || status === 403) return true;
+  const code = typeof record.code === "string" ? record.code : "";
+  return code === "PGRST301" || code === "PGRST302" || code === "42501";
+}
+
 export function Account({
   children,
 }: {
@@ -131,12 +140,14 @@ export function Account({
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const active = useRef<string | undefined>(undefined);
+  const verified = useRef<{ id: string; token: string } | null>(null);
   useEffect(() => {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, next) => {
       if (next?.user.id !== active.current) {
         active.current = next?.user.id;
+        verified.current = null;
         setProfile(null);
         setError("");
         void window.runtime.lockAccess();
@@ -151,38 +162,69 @@ export function Account({
     let request = 0;
     const id = session.user.id;
     const block = (reason: string) => {
+      verified.current = null;
       setProfile(null);
       setError(reason);
       void window.runtime.lockAccess();
     };
     const check = async () => {
       const token = ++request;
+      const alreadyVerified = verified.current?.id === id;
       try {
-        const { data, error } = await supabase
+        const { data, error: queryError } = await supabase
           .from("profiles")
           .select(profileFields)
           .eq("id", id)
           .maybeSingle<Profile>();
         if (!live || token !== request) return;
-        if (error || !data) {
+        if (queryError) {
+          if (alreadyVerified && !isExplicitAuthFailure(queryError)) {
+            return;
+          }
+          if (alreadyVerified) {
+            const { data: refreshed } = await supabase.auth
+              .getSession()
+              .catch(() => ({ data: { session: null } }));
+            if (!live || token !== request) return;
+            if (
+              refreshed.session &&
+              refreshed.session.access_token !== session.access_token
+            ) {
+              setSession(refreshed.session);
+              return;
+            }
+          }
+          block("No se pudo verificar tu perfil. Vuelve a intentarlo.");
+          return;
+        }
+        if (!data) {
           block("No se pudo verificar tu perfil. Vuelve a intentarlo.");
           return;
         }
         if (data.status === "approved") {
-          const allowed = await window.runtime.verifyAccess(
-            session.access_token,
-            id,
-          );
-          if (!live || token !== request) return;
-          if (!allowed) {
-            block("No se pudo confirmar el acceso. Verifica tu sesión.");
-            return;
+          const needsRuntimeVerify =
+            !alreadyVerified ||
+            verified.current?.token !== session.access_token;
+          if (needsRuntimeVerify) {
+            const allowed = await window.runtime.verifyAccess(
+              session.access_token,
+              id,
+            );
+            if (!live || token !== request) return;
+            if (!allowed) {
+              block("No se pudo confirmar el acceso. Verifica tu sesión.");
+              return;
+            }
+            verified.current = { id, token: session.access_token };
           }
-        } else void window.runtime.lockAccess();
+        } else {
+          verified.current = null;
+          void window.runtime.lockAccess();
+        }
         setError("");
         setProfile(data);
       } catch {
-        if (live && token === request)
+        if (live && token === request && !alreadyVerified)
           block("No se pudo verificar tu acceso. Comprueba tu conexión.");
       }
     };
@@ -201,6 +243,7 @@ export function Account({
           if (!live) return;
           if (payload.new.status !== "approved") {
             request++;
+            verified.current = null;
             void window.runtime.lockAccess();
             setProfile(payload.new as Profile);
             setError("");
@@ -208,9 +251,14 @@ export function Account({
         },
       )
       .subscribe();
+    const onOnline = () => {
+      if (live) void check();
+    };
+    window.addEventListener("online", onOnline);
     const timer = setInterval(() => void check(), 30000);
     return () => {
       live = false;
+      window.removeEventListener("online", onOnline);
       clearInterval(timer);
       void supabase.removeChannel(channel);
     };

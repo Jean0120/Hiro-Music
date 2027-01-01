@@ -67,3 +67,12 @@ Cookies*
 *.mp4
 *.wma
 *.lrc
+
+# Android
+.gradle/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/public/
+android/.idea/
+*.jks
+*.keystore

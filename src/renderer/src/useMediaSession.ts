@@ -14,12 +14,13 @@ export function useMediaSession(
   track: Track | undefined,
   playing: boolean,
   controls: Controls,
+  enabled = true,
 ) {
   const latest = useRef(controls);
   useLayoutEffect(() => {
     latest.current = controls;
   });
-  const hasTrack = !!track;
+  const hasTrack = enabled && !!track;
   useEffect(() => {
     const session = navigator.mediaSession;
     if (!session || !hasTrack) return;
@@ -50,7 +51,7 @@ export function useMediaSession(
     };
   }, [hasTrack]);
   useEffect(() => {
-    if (navigator.mediaSession && track)
+    if (enabled && navigator.mediaSession && track)
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title,
         artist: track.channel,
@@ -64,13 +65,13 @@ export function useMediaSession(
           },
         ],
       });
-  }, [track]);
+  }, [enabled, track]);
   useEffect(() => {
-    if (navigator.mediaSession)
+    if (enabled && navigator.mediaSession)
       navigator.mediaSession.playbackState = track
         ? playing
           ? "playing"
           : "paused"
         : "none";
-  }, [track, playing]);
+  }, [enabled, track, playing]);
 }

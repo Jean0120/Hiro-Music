@@ -1,3 +1,8 @@
+import type {
+  NativeAudio,
+  NativeTransitionDetail,
+  Player,
+} from "./nativeAudio";
 import {
   StrictMode,
   type CSSProperties,
@@ -10,6 +15,8 @@ import {
 import { createRoot } from "react-dom/client";
 import {
   Library,
+  Home,
+  ShieldCheck,
   Search,
   X,
   Play,
@@ -64,13 +71,21 @@ import { useEqualizer } from "./Equalizer";
 import { useMediaSession } from "./useMediaSession";
 declare global {
   interface Window {
-    readonly runtime: Runtime;
+    readonly runtime: Runtime & {
+      native?: NativeAudio;
+      downloadTrack?: (
+        track: Track & { artwork?: string },
+      ) => ReturnType<Runtime["download"]>;
+      deleteDownload?: (id: string) => Promise<boolean>;
+    };
   }
 }
 
 import type { Track } from "../../main/audio";
 import type { Playlist, Entry, SpotifyEntry } from "../../main/store";
 import type { SearchMode } from "../../main/studio";
+const native = window.runtime.native;
+const mobile = !!native;
 const prefetchSeconds = 25;
 const time = (seconds: number) => {
   const s = Math.floor(seconds);
@@ -102,6 +117,7 @@ function App({
   > | null>(null);
   const [editingProfile, setEditingProfile] = useState(false);
   const [admin, setAdmin] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     if (profile.role !== "admin") setAdmin(false);
   }, [profile.role]);
@@ -181,12 +197,16 @@ function App({
     }
   }
   const [saving, setSaving] = useState<string[]>([]);
+  const [downloadPct, setDownloadPct] = useState<Record<string, number>>({});
   const [message, setMessage] = useState("");
+  const [retryPlayback, setRetryPlayback] = useState(false);
   const [loading, setLoading] = useState(false);
   const [duration, setDuration] = useState(0);
   const first = useRef<HTMLAudioElement>(null);
   const second = useRef<HTMLAudioElement>(null);
-  const activePlayer = useRef(first);
+  const activePlayer = useRef<{ current: Player | null }>(
+    native ? { current: native } : first,
+  );
   const eq = useEqualizer(first, second);
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<RepeatMode>("off");
@@ -202,7 +222,12 @@ function App({
     request: ReturnType<Runtime["prepare"]>;
   } | null>(null);
   const standby = () => (activePlayer.current === first ? second : first);
-  function release(player: HTMLAudioElement) {
+  function release(player: Player) {
+    if (native && player === native) {
+      native.stop();
+      return;
+    }
+    if (!(player instanceof HTMLAudioElement)) return;
     player.pause();
     if (player.src.startsWith("blob:")) URL.revokeObjectURL(player.src);
     player.removeAttribute("src");
@@ -213,9 +238,9 @@ function App({
     if (!prepared.current) return;
     prepared.current = null;
     window.runtime.cancelPrepare();
-    release(standby().current!);
+    if (!mobile) release(standby().current!);
   }
-  async function prepareNext(player: HTMLAudioElement) {
+  async function prepareNext(player: Player) {
     if (
       player !== activePlayer.current.current ||
       player.paused ||
@@ -265,6 +290,7 @@ function App({
       !result.sources.length
     )
       return;
+    if (mobile) return;
     const spare = standby().current!;
     spare.src = result.sources[0];
     spare.load();
@@ -288,6 +314,10 @@ function App({
   useEffect(() => {
     void refresh();
     const unsub = window.runtime.onUpdated(() => void refresh());
+    const offProgress =
+      native?.onDownloadProgress((update) => {
+        setDownloadPct((prev) => ({ ...prev, [update.id]: update.progress }));
+      }) ?? (() => {});
     let timer: number;
     const changed = () => {
       window.clearTimeout(timer);
@@ -324,6 +354,7 @@ function App({
     const players = [first.current, second.current];
     return () => {
       unsub();
+      offProgress();
       off();
       window.clearTimeout(timer);
       void supabase.removeChannel(channel);
@@ -332,6 +363,7 @@ function App({
       window.runtime.cancelPrepare();
       window.runtime.cancelWarm();
       window.runtime.cancelSearch();
+      native?.stop();
       players.forEach((player) => {
         if (player) release(player);
       });
@@ -358,17 +390,37 @@ function App({
       setMessage("No se pudo guardar la versión.");
     }
   }
-  async function save(id: string) {
+  async function save(track: Track) {
+    const id = track.id;
     setMessage("");
     setSaving((items) => [...items, id]);
+    setDownloadPct((prev) => ({ ...prev, [id]: 0 }));
     try {
-      const response = await window.runtime.download(id);
+      const response = window.runtime.downloadTrack
+        ? await window.runtime.downloadTrack(track)
+        : await window.runtime.download(id);
       if ("error" in response) setMessage(response.error);
       else await refresh();
     } catch {
       setMessage("Error al guardar la pista.");
     } finally {
       setSaving((items) => items.filter((item) => item !== id));
+      setDownloadPct((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    }
+  }
+  async function removeSaved(track: Track) {
+    if (!window.runtime.deleteDownload) return;
+    setMessage("");
+    const ok = await window.runtime.deleteDownload(track.id);
+    if (ok) {
+      await refresh();
+      setMessage("Descarga eliminada del almacenamiento offline.");
+    } else {
+      setMessage("No se pudo eliminar la descarga.");
     }
   }
   const [mode, setMode] = useState<SearchMode>("songs");
@@ -501,7 +553,7 @@ function App({
   }
   const listened = useRef(0);
   const lastTime = useRef(0);
-  function recordTime(player: HTMLAudioElement) {
+  function recordTime(player: Player) {
     if (player !== activePlayer.current.current) return;
     void prepareNext(player);
     const now = player.currentTime;
@@ -509,6 +561,7 @@ function App({
     lastTime.current = now;
     setElapsed(Math.floor(now));
     if (
+      !mobile &&
       navigator.mediaSession &&
       Number.isFinite(player.duration) &&
       player.duration > 0 &&
@@ -538,6 +591,7 @@ function App({
     scroll.current?.scrollTo(0, 0);
   }, [query, result]);
   useEffect(() => {
+    if (native) native.volume = muted ? 0 : volume / 100;
     for (const ref of [first, second])
       if (ref.current) ref.current.volume = muted ? 0 : volume / 100;
   }, [muted, volume]);
@@ -578,6 +632,7 @@ function App({
     const ready = prepared.current;
     const spare = standby().current!;
     const usePrepared =
+      !mobile &&
       ready &&
       ready.queue === items &&
       ready.position === position &&
@@ -590,9 +645,14 @@ function App({
       release(previous);
     } else {
       cancelPreparation();
-      release(activePlayer.current.current!);
+      if (native && activePlayer.current.current === native) {
+        native.prepareSwitch(items[position]);
+      } else {
+        release(activePlayer.current.current!);
+      }
     }
     const player = activePlayer.current.current!;
+    native?.setTrack(items[position]);
     listened.current = 0;
     lastTime.current = 0;
     setQueue(items);
@@ -604,17 +664,23 @@ function App({
         : (items[position].duration ?? 0),
     );
     setMessage("");
+    setRetryPlayback(false);
     try {
       let response = usePrepared ? await ready.request : undefined;
       if (token !== playback.current) return;
+      native?.setTrack(items[position]);
       if (!response || "error" in response)
         response = await window.runtime.play(items[position].id);
       if (token !== playback.current) return;
       if ("error" in response) {
+        release(player);
+        if (mobile && response.error !== "Acceso bloqueado.")
+          setRetryPlayback(true);
         setMessage(response.error);
         return;
       }
       for (let attempt = 0; attempt < 2; attempt++) {
+        native?.setSources(response.sources);
         for (const source of response.sources) {
           if (
             token !== playback.current ||
@@ -642,18 +708,28 @@ function App({
         }
         if (
           attempt ||
-          !response.sources.some((url) => url.startsWith("hiromusic://stream/"))
+          (!mobile &&
+            !response.sources.some((url) =>
+              url.startsWith("hiromusic://stream/"),
+            ))
         )
           break;
         response = await window.runtime.play(items[position].id, true);
         if (token !== playback.current) return;
         if ("error" in response) {
+          release(player);
+          if (mobile && response.error !== "Acceso bloqueado.")
+            setRetryPlayback(true);
           setMessage(response.error);
           return;
         }
       }
+      release(player);
+      if (mobile) setRetryPlayback(true);
       setMessage(
-        "No se pudo abrir el audio de este vídeo. Prueba otra versión.",
+        mobile
+          ? "No se pudo reproducir el audio de esta pista."
+          : "No se pudo abrir el audio de este vídeo. Prueba otra versión.",
       );
     } catch {
       if (token === playback.current)
@@ -690,7 +766,7 @@ function App({
       repeatModes[(repeatModes.indexOf(repeat) + 1) % repeatModes.length],
     );
   }
-  async function finish(player: HTMLAudioElement) {
+  async function finish(player: Player) {
     if (player !== activePlayer.current.current || !current) return;
     let mode = repeat;
     if (mode === "repeat_once" && repeated.current) {
@@ -807,17 +883,116 @@ function App({
       playing,
     );
   }, [current, playing]);
-  useMediaSession(current, playing, {
-    seekto: (seconds) => {
-      const player = activePlayer.current.current!;
-      if (Number.isFinite(player.duration) && Number.isFinite(seconds))
-        player.currentTime = Math.max(0, Math.min(seconds, player.duration));
+  useEffect(() => {
+    native?.syncQueue(queue, index, repeat, autoplay);
+  }, [queue, index, repeat, autoplay]);
+  useMediaSession(
+    current,
+    playing,
+    {
+      seekto: (seconds) => {
+        const player = activePlayer.current.current!;
+        if (Number.isFinite(player.duration) && Number.isFinite(seconds))
+          player.currentTime = Math.max(0, Math.min(seconds, player.duration));
+      },
+      play,
+      pause,
+      nexttrack: () => move(1),
+      previoustrack: () => move(-1),
     },
-    play,
-    pause,
-    nexttrack: () => move(1),
-    previoustrack: () => move(-1),
+    !mobile,
+  );
+  const nativeEvent = useEffectEvent((event: Event) => {
+    if (!native) return;
+    switch (event.type) {
+      case "nativetransition": {
+        const detail = (event as CustomEvent<NativeTransitionDetail>).detail;
+        playback.current++;
+        autoPlayOnLoad.current = null;
+        window.runtime.cancelPlay();
+        window.runtime.cancelPrepare();
+        cancelPreparation();
+        listened.current = 0;
+        lastTime.current = 0;
+        setElapsed(0);
+        setMessage("");
+        setRetryPlayback(false);
+        setRepeat(detail.repeat);
+        recent.current = [
+          ...recent.current.filter((id) => id !== detail.id),
+          detail.id,
+        ].slice(-50);
+        if (detail.appendedTrack) {
+          const added = detail.appendedTrack;
+          original.current = [...original.current, added];
+          setQueue((prev) => {
+            if (prev.some((item) => item.id === added.id)) return prev;
+            return [...prev, added];
+          });
+          setIndex(detail.index);
+          setDuration(added.duration ?? 0);
+        } else {
+          setIndex(detail.index);
+          const nextTrack = queue[detail.index];
+          if (nextTrack) setDuration(nextTrack.duration ?? 0);
+        }
+        setLoading(!!detail.loading);
+        if (!detail.loading) setPlaying(true);
+        break;
+      }
+      case "playing":
+        setLoading(false);
+        setRetryPlayback(false);
+        setPlaying(true);
+        if (native.duration) setDuration(Math.ceil(native.duration));
+        if (current && lastPlayed.current !== playback.current) {
+          lastPlayed.current = playback.current;
+          dashboard.remember(current);
+        }
+        break;
+      case "pause":
+        setPlaying(false);
+        break;
+      case "timeupdate":
+        recordTime(native);
+        break;
+      case "ended":
+        setLoading(false);
+        setPlaying(false);
+        if (!queue.length) void finish(native);
+        break;
+      case "onNext":
+        move(1);
+        break;
+      case "onPrevious":
+        move(-1);
+        break;
+      case "error":
+        setLoading(false);
+        setPlaying(false);
+        setRetryPlayback(true);
+        setMessage("No se pudo reproducir el audio.");
+        break;
+    }
   });
+  useEffect(() => {
+    if (!native) return;
+    const events = [
+      "nativetransition",
+      "playing",
+      "pause",
+      "timeupdate",
+      "ended",
+      "onNext",
+      "onPrevious",
+      "error",
+    ];
+    const listener = (event: Event) => nativeEvent(event);
+    for (const name of events) native.addEventListener(name, listener);
+    return () => {
+      for (const name of events) native.removeEventListener(name, listener);
+    };
+  }, []);
   const [history, setHistory] = useState<
     {
       query: string;
@@ -865,9 +1040,10 @@ function App({
     ).catch(() => setMessage("No se pudo cambiar a pantalla completa."));
   }
   function revealRight(view: typeof rightView) {
-    setRightView(view);
+    const nextView = expanded && rightView === view ? "now" : view;
+    setRightView(nextView);
     setRightOpen(true);
-    setDrawer(window.innerWidth < 1120 ? "right" : null);
+    setDrawer(window.innerWidth < 1120 && !expanded ? "right" : null);
   }
   function changePage() {
     setHistory([
@@ -992,25 +1168,38 @@ function App({
   function downloadControl(track: Track, footer = false) {
     const saved = library.some((item) => item.id === track.id);
     const busy = saving.includes(track.id);
+    const pct = downloadPct[track.id];
+    const canDeleteOffline = mobile && saved && !!window.runtime.deleteDownload;
     const label = saved
-      ? "Descargado"
+      ? canDeleteOffline
+        ? "Descargado (toca para eliminar descarga offline)"
+        : "Descargado"
       : busy
-        ? "Guardando…"
+        ? pct !== undefined && pct > 0
+          ? "Descargando… " + pct + "%"
+          : "Guardando…"
         : footer
           ? "Descargar pista actual"
           : "Descargar " + track.title;
     return (
       <button
         className={"icon download" + (saved ? " saved" : "")}
-        disabled={saved || busy}
+        disabled={(!canDeleteOffline && saved) || busy}
         aria-label={label}
         title={label}
-        onClick={() => void save(track.id)}
+        onClick={() =>
+          void (canDeleteOffline ? removeSaved(track) : save(track))
+        }
       >
         {saved ? (
           <Check />
         ) : busy ? (
-          <LoaderCircle className="spin" />
+          <>
+            <LoaderCircle className="spin" />
+            {mobile && pct !== undefined && pct > 0 && (
+              <span className="download-pct">{pct}%</span>
+            )}
+          </>
         ) : (
           <Download />
         )}
@@ -1022,7 +1211,8 @@ function App({
       className={
         "desktop" +
         (rightOpen ? "" : " no-right") +
-        (drawer ? " show-" + drawer : "")
+        (drawer ? " show-" + drawer : "") +
+        (expanded ? " expanded" : "")
       }
     >
       <header className="topbar">
@@ -1235,7 +1425,15 @@ function App({
         {homeView && (
           <div className="home-scroll">
             {message && <p role="alert">{message}</p>}
-            <h2 className="greeting">{greeting}</h2>
+            <div className="home-head">
+              <h2 className="greeting">{greeting}</h2>
+              {mobile && (
+                <button className="pill" onClick={() => setIdentifying(true)}>
+                  <Waves />
+                  Identificar
+                </button>
+              )}
+            </div>
             <Shelf
               title="Escuchado recientemente"
               quick
@@ -1253,6 +1451,10 @@ function App({
                   onClick={() => searchInput.current?.focus()}
                 >
                   Buscar música
+                </button>
+                <button className="pill" onClick={() => setIdentifying(true)}>
+                  <Waves />
+                  Identificar canción
                 </button>
                 <button className="pill" onClick={() => openPanel("import")}>
                   Importar playlist
@@ -1520,7 +1722,9 @@ function App({
                 !(result && "error" in result) && (
                   <p>
                     {result
-                      ? "Sin coincidencias"
+                      ? mobile && mode === "songs"
+                        ? "No hay versiones de estudio en estos resultados. Prueba Todo / Videos."
+                        : "Sin coincidencias"
                       : list
                         ? "Busca una canción y usa + Playlist para añadirla."
                         : collection
@@ -1619,7 +1823,10 @@ function App({
           index={index}
           onMove={(position) => void start(queue, position)}
           close={() => {
-            setRightOpen(false);
+            if (expanded) {
+              setRightView("now");
+              setExpanded(false);
+            } else setRightOpen(false);
             setDrawer(null);
           }}
           view={rightView}
@@ -1667,59 +1874,104 @@ function App({
         )}
       </dialog>
       {eq.panel}
+      {mobile && message && (
+        <div role="status" className="mobile-notice">
+          {message}
+          {current && retryPlayback && (
+            <button
+              className="pill"
+              onClick={() => {
+                setMessage("");
+                setRetryPlayback(false);
+                void start(queue, index);
+              }}
+            >
+              Reintentar
+            </button>
+          )}
+          <button
+            className="icon"
+            aria-label="Cerrar aviso"
+            onClick={() => {
+              setMessage("");
+              setRetryPlayback(false);
+            }}
+          >
+            <X />
+          </button>
+        </div>
+      )}
       <footer className="player">
-        {[first, second].map((ref, slot) => (
-          <audio
-            key={slot}
-            ref={ref}
-            preload="auto"
-            crossOrigin="anonymous"
-            onPlaying={(e) => {
-              if (
-                e.currentTarget === activePlayer.current.current &&
-                !e.currentTarget.paused
-              ) {
-                setPlaying(true);
-                if (current && lastPlayed.current !== playback.current) {
-                  lastPlayed.current = playback.current;
-                  dashboard.remember(current);
+        {!mobile &&
+          [first, second].map((ref, slot) => (
+            <audio
+              key={slot}
+              ref={ref}
+              preload="auto"
+              crossOrigin="anonymous"
+              onPlaying={(e) => {
+                if (
+                  e.currentTarget === activePlayer.current.current &&
+                  !e.currentTarget.paused
+                ) {
+                  setPlaying(true);
+                  if (current && lastPlayed.current !== playback.current) {
+                    lastPlayed.current = playback.current;
+                    dashboard.remember(current);
+                  }
                 }
-              }
-            }}
-            onPause={(e) => {
-              if (
-                e.currentTarget === activePlayer.current.current &&
-                e.currentTarget.paused
-              )
-                setPlaying(false);
-            }}
-            onSeeking={(e) => {
-              if (e.currentTarget !== activePlayer.current.current) return;
-              lastTime.current = e.currentTarget.currentTime;
-              if (
-                e.currentTarget.duration - e.currentTarget.currentTime >
-                prefetchSeconds
-              )
-                cancelPreparation();
-            }}
-            onTimeUpdate={(e) => recordTime(e.currentTarget)}
-            onLoadedMetadata={(e) => {
-              if (
-                e.currentTarget === activePlayer.current.current &&
-                Number.isFinite(e.currentTarget.duration)
-              )
-                setDuration(Math.ceil(e.currentTarget.duration));
-            }}
-            onEnded={(e) => void finish(e.currentTarget)}
-            onError={(e) => {
-              if (e.currentTarget === activePlayer.current.current && !loading)
-                setMessage(
-                  "Se interrumpió el audio. Pulsa Reproducir para volver a intentarlo.",
-                );
-            }}
-          />
-        ))}
+              }}
+              onPause={(e) => {
+                if (
+                  e.currentTarget === activePlayer.current.current &&
+                  e.currentTarget.paused
+                )
+                  setPlaying(false);
+              }}
+              onSeeking={(e) => {
+                if (e.currentTarget !== activePlayer.current.current) return;
+                lastTime.current = e.currentTarget.currentTime;
+                if (
+                  e.currentTarget.duration - e.currentTarget.currentTime >
+                  prefetchSeconds
+                )
+                  cancelPreparation();
+              }}
+              onTimeUpdate={(e) => recordTime(e.currentTarget)}
+              onLoadedMetadata={(e) => {
+                if (
+                  e.currentTarget === activePlayer.current.current &&
+                  Number.isFinite(e.currentTarget.duration)
+                )
+                  setDuration(Math.ceil(e.currentTarget.duration));
+              }}
+              onEnded={(e) => void finish(e.currentTarget)}
+              onError={(e) => {
+                if (
+                  e.currentTarget === activePlayer.current.current &&
+                  !loading
+                )
+                  setMessage(
+                    "Se interrumpió el audio. Pulsa Reproducir para volver a intentarlo.",
+                  );
+              }}
+            />
+          ))}
         <div className="playing-info">
+          {mobile && (
+            <button
+              className="expand-player"
+              aria-label={
+                expanded ? "Cerrar reproductor" : "Reproduciendo ahora"
+              }
+              onClick={() => {
+                setExpanded(!expanded);
+                setDrawer(null);
+                setRightView("now");
+                setRightOpen(true);
+              }}
+            />
+          )}
           <Artwork track={current} />
           <div className="song-text">
             <strong>{current?.title ?? "Elige una pista"}</strong>
@@ -1826,6 +2078,16 @@ function App({
           </div>
         </div>
         <div className="tools">
+          {mobile && (
+            <IconButton
+              label={favorite ? "Quitar de favoritos" : "Añadir a favoritos"}
+              pressed={favorite}
+              onClick={toggleFavorite}
+              disabled={!current}
+            >
+              <Heart />
+            </IconButton>
+          )}
           <IconButton
             label="Ecualizador"
             pressed={eq.enabled}
@@ -1894,6 +2156,44 @@ function App({
           </IconButton>
         </div>
       </footer>
+      {mobile && (
+        <nav className="mobile-tabs" aria-label="Navegación principal">
+          <button aria-pressed={homeView && !drawer} onClick={openHome}>
+            <Home />
+            Inicio
+          </button>
+          <button
+            aria-pressed={!!query && !drawer}
+            onClick={() => {
+              setDrawer(null);
+              searchInput.current?.focus();
+            }}
+          >
+            <Search />
+            Buscar
+          </button>
+          <button
+            aria-pressed={drawer === "left" || !!list}
+            onClick={() => setDrawer(drawer === "left" ? null : "left")}
+          >
+            <Library />
+            Biblioteca
+          </button>
+          {profile.role === "admin" && (
+            <button
+              aria-pressed={admin && !drawer}
+              onClick={() => {
+                changePage();
+                edit("");
+                setAdmin(true);
+              }}
+            >
+              <ShieldCheck />
+              Administración
+            </button>
+          )}
+        </nav>
+      )}
     </div>
   );
 }

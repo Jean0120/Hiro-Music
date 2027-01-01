@@ -73,6 +73,16 @@ export function useEqualizer(
     } catch {
       /* Almacenamiento no disponible */
     }
+    if (window.runtime.native) {
+      void window.runtime.native
+        .setEqualizer(
+          settings.enabled,
+          settings.enabled ? settings.gains : flat.gains,
+        )
+        .catch(() => {});
+      return;
+    }
+    if (!first.current || !second.current) return;
     if (settings.enabled && !graph.current)
       graph.current = createGraph([first.current!, second.current!]);
     const current = graph.current;

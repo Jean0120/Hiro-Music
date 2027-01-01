@@ -70,7 +70,10 @@ export const rank = (item: Candidate) => {
     /provided to youtube by/i.test(item.description ?? "")
   )
     return 2;
-  return contains(normalize(item.title), "official audio") ? 1 : 0;
+  const title = normalize(item.title);
+  return contains(title, "official audio") || contains(title, "audio oficial")
+    ? 1
+    : 0;
 };
 
 const penalized = ["live", "en vivo", "cover", "slowed", "sped up", "remix"];
