@@ -9,6 +9,7 @@ import { registerSearch } from "./search";
 import { registerAudio } from "./audio";
 import { registerRecognition } from "./recognition";
 import { registerLyrics } from "./music";
+import { registerUpdater } from "./updater";
 import { clipboard, ipcMain, protocol } from "electron";
 if (app.isPackaged) {
   app.setAppUserModelId("personal.hiromusic.player");
@@ -82,6 +83,7 @@ async function openWindow() {
   });
   win.removeMenu();
   registerAccess(win);
+  registerUpdater(win);
   ipcMain.handle("playlist:pending", (event) => {
     if (
       event.sender !== win.webContents ||

@@ -6,7 +6,26 @@ import type { Library } from "../main/store";
 import type { LyricsResult } from "../main/music";
 import type { Recognition } from "../main/recognition";
 import type { Action } from "../main/tray";
+import type { InstallUpdateResult, UpdateProgress } from "../release";
 const runtime = {
+  appVersion: (): Promise<string> => ipcRenderer.invoke("update:version"),
+  installUpdate: (
+    signedUrl: string,
+    version: string,
+  ): Promise<InstallUpdateResult> =>
+    ipcRenderer.invoke("update:install", signedUrl, version),
+  resumePendingUpdate: (): Promise<{
+    status: "installing" | "permission_required" | "none";
+  }> => Promise.resolve({ status: "none" }),
+  cancelUpdate: () => ipcRenderer.send("update:cancel"),
+  onUpdateProgress: (callback: (progress: UpdateProgress) => void) => {
+    const listener = (_event: unknown, progress: UpdateProgress) =>
+      callback(progress);
+    ipcRenderer.on("update:progress", listener);
+    return () => {
+      ipcRenderer.off("update:progress", listener);
+    };
+  },
   copyPlaylist: (code: string): Promise<void> =>
     ipcRenderer.invoke("playlist:copy", code),
   pendingLink: (): Promise<string> => ipcRenderer.invoke("playlist:pending"),

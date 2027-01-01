@@ -1,5 +1,6 @@
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 import type { Track } from "../../main/audio";
+import type { UpdateProgress } from "../../release";
 
 export type PlayerClock = Pick<
   HTMLAudioElement,
@@ -106,6 +107,14 @@ const plugin = registerPlugin<{
     enabled: boolean;
     gains: number[];
   }): Promise<{ enabled: boolean; active: boolean; gains: number[] }>;
+  getAppVersion(): Promise<{ version: string }>;
+  downloadAndInstallUpdate(options: {
+    url: string;
+  }): Promise<{ status: "installing" | "permission_required" }>;
+  installPendingUpdate(): Promise<{
+    status: "installing" | "permission_required" | "none";
+  }>;
+  cancelUpdateDownload(): Promise<void>;
   recordMicrophone(options?: {
     durationMs?: number;
   }): Promise<{ pcmBase64: string; sampleRate: number; byteLength: number }>;
@@ -142,6 +151,10 @@ const plugin = registerPlugin<{
     callback: (progress: DownloadProgress) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
+    name: "onUpdateProgress",
+    callback: (progress: UpdateProgress) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
     name: "onNativeTransition",
     callback: (transition: NativeTransitionDetail) => void,
   ): Promise<PluginListenerHandle>;
@@ -176,6 +189,7 @@ export class NativeAudio extends EventTarget {
   private candidates: string[] = [];
   private syncedTracks = new Map<string, Track & { artwork?: string }>();
   private progressListeners = new Set<(p: DownloadProgress) => void>();
+  private updateListeners = new Set<(p: UpdateProgress) => void>();
 
   constructor() {
     super();
@@ -245,6 +259,11 @@ export class NativeAudio extends EventTarget {
         for (const cb of this.progressListeners) cb(progress);
       })
       .catch(() => {});
+    void plugin
+      .addListener("onUpdateProgress", (progress) => {
+        for (const cb of this.updateListeners) cb(progress);
+      })
+      .catch(() => {});
   }
 
   get currentTime() {
@@ -309,6 +328,24 @@ export class NativeAudio extends EventTarget {
     return () => {
       this.progressListeners.delete(callback);
     };
+  }
+  onUpdateProgress(callback: (progress: UpdateProgress) => void) {
+    this.updateListeners.add(callback);
+    return () => {
+      this.updateListeners.delete(callback);
+    };
+  }
+  async getAppVersion(): Promise<string> {
+    return (await plugin.getAppVersion()).version;
+  }
+  async downloadAndInstallUpdate(url: string) {
+    return plugin.downloadAndInstallUpdate({ url });
+  }
+  async installPendingUpdate() {
+    return plugin.installPendingUpdate();
+  }
+  cancelUpdateDownload() {
+    void plugin.cancelUpdateDownload().catch(() => {});
   }
   async downloadTrack(track: Track & { artwork?: string }) {
     return plugin.downloadTrack({

@@ -30,6 +30,7 @@ import { RefreshCw } from "lucide-react";
 import { MoreHorizontal } from "lucide-react";
 import { Rows } from "./Rows";
 import { Lyrics } from "./Lyrics";
+import { UpdateCheckSection, type AppUpdaterState } from "./Updater";
 
 export function Artwork({
   track,
@@ -392,6 +393,7 @@ export function UserControls({
   openProfile,
   openLibrary,
   toggleRight,
+  updater,
 }: {
   message: string;
   downloads: number;
@@ -399,6 +401,7 @@ export function UserControls({
   openProfile: () => void;
   openLibrary: () => void;
   toggleRight: () => void;
+  updater?: AppUpdaterState;
 }) {
   const [menu, setMenu] = useState<"profile" | "alerts" | null>(null);
   const [details, setDetails] = useState(false);
@@ -493,6 +496,7 @@ export function UserControls({
               )}
               <h3>Acerca de Hiro Music</h3>
               <img className="full-logo" src={fullLogo} alt="Hiro Music" />
+              {updater && <UpdateCheckSection updater={updater} compact />}
               <button className="pill" onClick={() => setDetails(!details)}>
                 {details ? "Ocultar detalles" : "Ver detalles"}
               </button>

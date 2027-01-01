@@ -3,6 +3,7 @@ import type { Session } from "@supabase/supabase-js";
 import { supabase, profileFields, type Profile, picture } from "./supabase";
 import logo from "../../assets/hiro-logo-full.jpeg";
 import { Modal } from "./PlaylistDialog";
+import { UpdateCheckSection, type AppUpdaterState } from "./Updater";
 
 function Login() {
   const [signup, setSignup] = useState(false);
@@ -322,10 +323,12 @@ export function ProfileEditor({
   profile,
   close,
   refresh,
+  updater,
 }: {
   profile: Profile;
   close: () => void;
   refresh: () => void;
+  updater?: AppUpdaterState;
 }) {
   const [message, setMessage] = useState("");
   const [avatar, setAvatar] = useState(profile.avatar_url ?? "");
@@ -448,6 +451,7 @@ export function ProfileEditor({
         <button disabled={busy} className="pill accent">
           Guardar cambios
         </button>
+        {updater && <UpdateCheckSection updater={updater} />}
         <button
           type="button"
           className="pill"

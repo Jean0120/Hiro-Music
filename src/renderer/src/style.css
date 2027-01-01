@@ -1428,6 +1428,109 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 .admin-row small {
   color: var(--text-secondary);
 }
+.update-section {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+}
+.update-section.compact {
+  padding: var(--space-2) var(--space-3);
+}
+.update-version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.version-pill {
+  padding: 2px var(--space-2);
+  border-radius: var(--pill);
+  background: var(--muted-accent);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent-soft);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.update-modal {
+  display: grid;
+  gap: var(--space-4);
+}
+.update-header-card {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  border: 1px solid var(--border-subtle);
+  background: var(--ambient-glow), var(--bg-base);
+}
+.update-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-heading);
+  font-weight: 700;
+  color: var(--accent-soft);
+}
+.update-notes {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-hover);
+  max-height: 210px;
+  overflow: auto;
+}
+.update-notes p {
+  white-space: pre-wrap;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.update-progress-wrap {
+  display: grid;
+  gap: var(--space-1);
+}
+.update-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-soft);
+}
+.update-progress-bar {
+  width: 100%;
+  height: 10px;
+  border-radius: var(--pill);
+  background: var(--bg-base);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+.update-progress-fill {
+  height: 100%;
+  border-radius: var(--pill);
+  background: linear-gradient(90deg, var(--accent-primary), var(--accent-soft));
+  box-shadow: 0 0 12px var(--glow);
+  transition: width 0.15s ease-out;
+}
+.update-status {
+  color: var(--accent-soft);
+  font-size: 13px;
+}
+.update-error {
+  color: #ff8fa3;
+  font-size: 13px;
+}
+.update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
 @media (max-width: 1120px) {
   .profile-access {
     display: none;

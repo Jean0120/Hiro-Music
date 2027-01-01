@@ -171,4 +171,34 @@ class YouTubeAudioExtractorTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun appUpdaterValidatesHttpsUrlAndApkZipHeader() {
+        assertTrue(
+            AppUpdater.isAllowedHttpsUpdateUrl(
+                "https://boxvpzoccvvimjpqqypb.supabase.co/storage/v1/object/sign/releases/Hiro.apk?token=xyz"
+            )
+        )
+        assertFalse(AppUpdater.isAllowedHttpsUpdateUrl("http://example.com/Hiro.apk"))
+        assertFalse(AppUpdater.isAllowedHttpsUpdateUrl("https://user:pass@example.com/Hiro.apk"))
+
+        val validApk = Files.createTempFile("hiro-valid", ".apk").toFile()
+        val invalidApk = Files.createTempFile("hiro-invalid", ".apk").toFile()
+        try {
+            val zipBytes = ByteArray(40 * 1024)
+            zipBytes[0] = 0x50
+            zipBytes[1] = 0x4B
+            zipBytes[2] = 0x03
+            zipBytes[3] = 0x04
+            validApk.writeBytes(zipBytes)
+            assertTrue(AppUpdater.hasValidZipMagic(validApk))
+
+            val htmlBytes = "<html>Error</html>".toByteArray().copyOf(40 * 1024)
+            invalidApk.writeBytes(htmlBytes)
+            assertFalse(AppUpdater.hasValidZipMagic(invalidApk))
+        } finally {
+            validApk.delete()
+            invalidApk.delete()
+        }
+    }
 }

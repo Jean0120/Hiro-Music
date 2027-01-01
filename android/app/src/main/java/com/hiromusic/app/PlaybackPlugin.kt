@@ -596,6 +596,94 @@ class PlaybackPlugin : Plugin(), Player.Listener, MediaController.Listener {
     }
 
     @PluginMethod
+    fun getAppVersion(call: PluginCall) {
+        val pkgInfo = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }.getOrNull()
+        val versionName = pkgInfo?.versionName ?: "1.3.0"
+        call.resolve(JSObject().put("version", versionName))
+    }
+
+    @PluginMethod
+    fun downloadAndInstallUpdate(call: PluginCall) {
+        if (!ensureUnlocked(call)) return
+        val url = call.getString("url", "")?.trim().orEmpty()
+        if (url.isEmpty()) {
+            call.reject("Falta la URL de descarga de la actualización.")
+            return
+        }
+        scope.launch {
+            try {
+                val apkFile = AppUpdater.downloadApk(context, url) { progress ->
+                    if (!isLocked) {
+                        notifyListeners(
+                            "onUpdateProgress",
+                            JSObject()
+                                .put("percent", progress.percent)
+                                .put("downloadedBytes", progress.downloadedBytes)
+                                .put("totalBytes", progress.totalBytes)
+                        )
+                    }
+                }
+                if (isLocked) {
+                    apkFile.delete()
+                    call.reject("Acceso bloqueado.")
+                    return@launch
+                }
+                main.post {
+                    if (isLocked) {
+                        apkFile.delete()
+                        call.reject("Acceso bloqueado.")
+                        return@post
+                    }
+                    try {
+                        val status = AppUpdater.installOrRequestPermission(
+                            activity ?: context,
+                            apkFile
+                        )
+                        call.resolve(JSObject().put("status", status))
+                    } catch (err: Exception) {
+                        call.reject(
+                            err.message ?: "No se pudo abrir el instalador del paquete.",
+                            err
+                        )
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                call.reject("Actualización cancelada")
+                throw cancelled
+            } catch (error: Exception) {
+                call.reject(
+                    error.message ?: "No se pudo descargar la actualización.",
+                    error
+                )
+            }
+        }
+    }
+
+    @PluginMethod
+    fun installPendingUpdate(call: PluginCall) {
+        if (!ensureUnlocked(call)) return
+        main.post {
+            try {
+                val status = AppUpdater.tryInstallPending(activity ?: context)
+                call.resolve(JSObject().put("status", status))
+            } catch (err: Exception) {
+                call.reject(
+                    err.message ?: "No se pudo iniciar la instalación pendiente.",
+                    err
+                )
+            }
+        }
+    }
+
+    @PluginMethod
+    fun cancelUpdateDownload(call: PluginCall) {
+        AppUpdater.cancelActive(context)
+        call.resolve()
+    }
+
+    @PluginMethod
     fun cancelMicrophone(call: PluginCall) {
         MicrophoneRecorder.cancelActive()
         call.resolve()
@@ -1121,6 +1209,7 @@ class PlaybackPlugin : Plugin(), Player.Listener, MediaController.Listener {
         }
         if (action == "lock") {
             isLocked = true
+            AppUpdater.cancelActive(context)
             MicrophoneRecorder.cancelActive()
             scope.coroutineContext.cancelChildren()
             YouTubeAudioExtractor.clearCache()
@@ -1186,6 +1275,7 @@ class PlaybackPlugin : Plugin(), Player.Listener, MediaController.Listener {
         isLocked = true
         generation++
         PlaybackWakeLocks.release()
+        AppUpdater.cancelActive(context)
         MicrophoneRecorder.cancelActive()
         scope.cancel()
         YouTubeAudioExtractor.clearCache()

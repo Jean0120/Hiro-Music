@@ -100,6 +100,7 @@ for (const key of Object.keys(localStorage)) {
   localStorage.removeItem(key);
 }
 import { Account, ProfileEditor } from "./Account";
+import { UpdateModal, useAppUpdater } from "./Updater";
 import { Cloud, shareCode } from "./cloud";
 import { supabase } from "./supabase";
 import { Admin } from "./Admin";
@@ -112,6 +113,7 @@ function App({
   refreshProfile: () => void;
 }) {
   const cloud = useMemo(() => new Cloud(profile.id), [profile.id]);
+  const updater = useAppUpdater();
   const [shared, setShared] = useState<Awaited<
     ReturnType<Cloud["shared"]>
   > | null>(null);
@@ -1315,6 +1317,7 @@ function App({
           </button>
           <UserControls
             openProfile={() => setEditingProfile(true)}
+            updater={updater}
             message={message}
             downloads={library.length}
             busy={busyList || saving.length > 0}
@@ -1338,9 +1341,11 @@ function App({
         <ProfileEditor
           profile={profile}
           refresh={refreshProfile}
+          updater={updater}
           close={() => setEditingProfile(false)}
         />
       )}
+      <UpdateModal updater={updater} />
       {management && (
         <PlaylistDialog
           {...management}

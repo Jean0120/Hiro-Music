@@ -10,8 +10,14 @@ import { bestVersions, normalize, type SearchMode } from "../../main/studio";
 import type { Runtime } from "../../preload";
 import type { Playlist } from "../../main/store";
 import type { AudioResult, Playback, Track } from "../../main/audio";
+import {
+  isAllowedSupabaseReleaseUrl,
+  type InstallUpdateResult,
+} from "../../release";
 
 import { NativeAudio } from "./nativeAudio";
+
+declare const __APP_VERSION__: string;
 
 export type DownloadedTrack = Track & {
   artwork?: string;
@@ -191,6 +197,42 @@ export function androidRuntime(): Runtime & {
     native,
     electron: "",
     chromium: "Android",
+    async appVersion() {
+      return native.getAppVersion().catch(() => __APP_VERSION__);
+    },
+    async installUpdate(signedUrl): Promise<InstallUpdateResult> {
+      if (!user) return { error: "Acceso bloqueado." };
+      if (
+        !isAllowedSupabaseReleaseUrl(
+          signedUrl,
+          import.meta.env.VITE_SUPABASE_URL,
+        )
+      ) {
+        return { error: "Origen de actualización no permitido." };
+      }
+      try {
+        return await native.downloadAndInstallUpdate(signedUrl);
+      } catch (err) {
+        return {
+          error:
+            err instanceof Error && err.message
+              ? err.message
+              : "No se pudo descargar la actualización.",
+        };
+      }
+    },
+    async resumePendingUpdate() {
+      if (!user) return { status: "none" as const };
+      return native
+        .installPendingUpdate()
+        .catch(() => ({ status: "none" as const }));
+    },
+    cancelUpdate() {
+      native.cancelUpdateDownload();
+    },
+    onUpdateProgress(callback) {
+      return native.onUpdateProgress(callback);
+    },
     async verifyAccess(token, id) {
       const check = ++revision;
       const wasApprovedForSameUser = user === id;
