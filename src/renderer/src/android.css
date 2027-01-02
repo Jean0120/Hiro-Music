@@ -333,4 +333,27 @@ html.android {
     svg {
     fill: currentColor;
   }
+  .android .track-row .row-favorite,
+  .android .track-row .row-more {
+    min-width: 36px;
+    height: 36px;
+  }
+}
+.android .desktop.mobile-library-view .library-pane {
+  display: flex;
+  position: static;
+  grid-area: center;
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+  background: var(--bg-base);
+  border: none;
+  border-radius: 0;
+  z-index: 1;
+}
+.android .desktop.mobile-library-view .library-pane .close-pane {
+  display: none;
+}
+.android .hiro-toast {
+  bottom: calc(var(--mobile-bar) + var(--mini-height) + var(--space-3));
 }

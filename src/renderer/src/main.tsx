@@ -42,6 +42,7 @@ import {
   Repeat1,
   Radio,
   SlidersVertical,
+  MoreHorizontal,
 } from "lucide-react";
 import {
   chooseRadio,
@@ -101,6 +102,11 @@ for (const key of Object.keys(localStorage)) {
 }
 import { Account, ProfileEditor } from "./Account";
 import { UpdateModal, useAppUpdater } from "./Updater";
+import {
+  AddToPlaylistModal,
+  TrackContextMenu,
+  type TrackMenuState,
+} from "./TrackMenu";
 import { Cloud, shareCode } from "./cloud";
 import { supabase } from "./supabase";
 import { Admin } from "./Admin";
@@ -126,8 +132,23 @@ function App({
   const [management, setManagement] = useState<Management | null>(null);
   const [identifying, setIdentifying] = useState(false);
   const [collection, setCollection] = useState<Track[] | null>(null);
+  const [viewingFavorites, setViewingFavorites] = useState(false);
+  const [mobileLibraryOpen, setMobileLibraryOpen] = useState(false);
+  const [trackMenu, setTrackMenu] = useState<TrackMenuState | null>(null);
+  const [playlistTarget, setPlaylistTarget] = useState<Track | null>(null);
+  const [toast, setToast] = useState("");
+  const toastTimer = useRef<number | undefined>(undefined);
+  function showToast(text: string) {
+    window.clearTimeout(toastTimer.current);
+    setToast(text);
+    toastTimer.current = window.setTimeout(() => setToast(""), 2600);
+  }
+  const longPressTimer = useRef<number | undefined>(undefined);
+  const longPressOrigin = useRef<{ x: number; y: number } | null>(null);
+  const suppressNextClickId = useRef<string | null>(null);
   const [picker, setPicker] = useState<number | null>(null);
   const [library, setLibrary] = useState<Track[]>([]);
+  const [favorites, setFavorites] = useState<Track[]>([]);
   const [lists, setLists] = useState<Playlist[]>([]);
   const [active, setActive] = useState<number | null>(null);
   const [panel, setPanel] = useState<"new" | "import" | null>(null);
@@ -193,10 +214,48 @@ function App({
       if (!target) return;
       await cloud.add(target, [track]);
       await refresh();
-      setMessage("Guardada en " + lists.find((item) => item.id === id)?.name);
+      showToast("Guardada en " + target.name);
     } catch {
       setMessage("No se pudo guardar la pista.");
+      throw new Error("addTrack failed");
     }
+  }
+  async function createPlaylistWithTrack(playlistName: string, track: Track) {
+    await cloud.save(playlistName, [track]);
+    await refresh();
+    showToast(`Creada «${playlistName}» con «${track.title}»`);
+  }
+  async function removeTrackFromPlaylist(targetList: Playlist, track: Track) {
+    setLists((prev) =>
+      prev.map((item) =>
+        item.id === targetList.id
+          ? {
+              ...item,
+              entries: item.entries.filter(
+                (entry) => (entry.id ?? entry.match?.selected?.id) !== track.id,
+              ),
+            }
+          : item,
+      ),
+    );
+    try {
+      await cloud.removeTrack(targetList, track.id);
+      await refresh();
+      showToast("Quitada de " + targetList.name);
+    } catch {
+      await refresh();
+      setMessage("No se pudo quitar la canción de la playlist.");
+    }
+  }
+  function addTrackToQueue(track: Track) {
+    if (!queue.length) {
+      void start([track], 0);
+      showToast("Reproduciendo «" + track.title + "»");
+      return;
+    }
+    original.current = [...original.current, track];
+    setQueue((prev) => [...prev, track]);
+    showToast("Agregada a la cola");
   }
   const [saving, setSaving] = useState<string[]>([]);
   const [downloadPct, setDownloadPct] = useState<Record<string, number>>({});
@@ -359,6 +418,8 @@ function App({
       offProgress();
       off();
       window.clearTimeout(timer);
+      window.clearTimeout(toastTimer.current);
+      window.clearTimeout(longPressTimer.current);
       void supabase.removeChannel(channel);
       playback.current++;
       window.runtime.cancelPlay();
@@ -463,6 +524,8 @@ function App({
     setHome(false);
     setAdmin(false);
     setCollection(null);
+    setViewingFavorites(false);
+    setMobileLibraryOpen(false);
     setCategory("Todo");
     setPicker(null);
     setActive(null);
@@ -514,7 +577,9 @@ function App({
   const visible: Entry[] =
     result && "entries" in result
       ? result.entries
-      : (list?.entries ?? collection ?? library);
+      : viewingFavorites
+        ? favorites
+        : (list?.entries ?? collection ?? library);
   const { tracks, playable, positions } = useMemo(() => {
     const playable: Track[] = [];
     const positions: number[] = [];
@@ -1005,6 +1070,7 @@ function App({
       home: boolean;
       category: string;
       collection: Track[] | null;
+      viewingFavorites: boolean;
     }[]
   >([]);
   const [cursor, setCursor] = useState(0);
@@ -1016,17 +1082,35 @@ function App({
   const [rightView, setRightView] = useState<"now" | "lyrics" | "queue">("now");
   const [rightOpen, setRightOpen] = useState(true);
   const [drawer, setDrawer] = useState<"left" | "right" | null>(null);
-  const [favorites, setFavorites] = useState<Track[]>([]);
-  const favorite =
-    !!current && favorites.some((item) => item.id === current.id);
-  async function toggleFavorite() {
-    if (!current) return;
+  const favoriteIds = useMemo(
+    () => new Set(favorites.map((item) => item.id)),
+    [favorites],
+  );
+  const favorite = !!current && favoriteIds.has(current.id);
+  async function toggleTrackFavorite(track: Track) {
+    const isLiked = favoriteIds.has(track.id);
+    const nextEnabled = !isLiked;
+    setFavorites((prev) =>
+      nextEnabled
+        ? prev.some((item) => item.id === track.id)
+          ? prev
+          : [...prev, track]
+        : prev.filter((item) => item.id !== track.id),
+    );
     try {
-      await cloud.favorite(current, !favorite);
+      await cloud.favorite(track, nextEnabled);
       await refresh();
+      showToast(
+        nextEnabled ? "Agregada a Tus Me Gusta" : "Quitada de Tus Me Gusta",
+      );
     } catch {
+      await refresh();
       setMessage("No se pudo guardar el favorito.");
     }
+  }
+  async function toggleFavorite() {
+    if (!current) return;
+    await toggleTrackFavorite(current);
   }
   const [fullscreen, setFullscreen] = useState(false);
   useEffect(() => {
@@ -1050,10 +1134,21 @@ function App({
   function changePage() {
     setHistory([
       ...history.slice(0, cursor),
-      { query, mode, active, panel, result, home, collection, category },
+      {
+        query,
+        mode,
+        active,
+        panel,
+        result,
+        home,
+        collection,
+        category,
+        viewingFavorites,
+      },
     ]);
     setCursor(cursor + 1);
     setDrawer(null);
+    setMobileLibraryOpen(false);
   }
   function navigate(offset: number) {
     const to = cursor + offset;
@@ -1068,6 +1163,7 @@ function App({
       home,
       collection,
       category,
+      viewingFavorites,
     };
     const next = snapshots[to];
     if (!next) return;
@@ -1079,9 +1175,11 @@ function App({
     setHome(next.home);
     setCategory(next.category);
     setCollection(next.collection);
+    setViewingFavorites(next.viewingFavorites);
     setHistory(snapshots);
     setCursor(to);
     setDrawer(null);
+    setMobileLibraryOpen(false);
   }
   function openHome() {
     changePage();
@@ -1126,7 +1224,14 @@ function App({
     [library, lists, favorites],
   );
   const homeView =
-    !admin && home && !panel && !result && !pending && !list && !collection;
+    !admin &&
+    home &&
+    !panel &&
+    !result &&
+    !pending &&
+    !list &&
+    !collection &&
+    !viewingFavorites;
   const dashboard = useHome(homeView, favorites, profile.id);
   const discovery = dashboard.recommendations;
   const hour = new Date().getHours();
@@ -1161,6 +1266,11 @@ function App({
     changePage();
     edit("");
     setCollection(items);
+  }
+  function openFavorites() {
+    changePage();
+    edit("");
+    setViewingFavorites(true);
   }
   function browse(term: string) {
     changePage();
@@ -1214,6 +1324,7 @@ function App({
         "desktop" +
         (rightOpen ? "" : " no-right") +
         (drawer ? " show-" + drawer : "") +
+        (mobile && mobileLibraryOpen ? " mobile-library-view" : "") +
         (expanded ? " expanded" : "")
       }
     >
@@ -1262,6 +1373,7 @@ function App({
                     result: null,
                     collection: null,
                     category: "Todo",
+                    viewingFavorites: false,
                   },
                 ]);
                 setCursor(cursor + 1);
@@ -1391,6 +1503,7 @@ function App({
           changePage();
           edit("");
         }}
+        onFavorites={openFavorites}
         onList={(id) => {
           changePage();
           edit("");
@@ -1405,418 +1518,527 @@ function App({
               }
             : undefined
         }
-        onManage={(list, action) => setManagement({ list, action })}
+        onManage={(list, action) => {
+          setMobileLibraryOpen(false);
+          setManagement({ list, action });
+        }}
         onCreate={() => openPanel("new")}
         onImport={() => openPanel("import")}
         onTrack={openCollection}
-        close={() => setDrawer(null)}
+        close={() => {
+          setDrawer(null);
+          setMobileLibraryOpen(false);
+        }}
       />
-      <main className="panel center-pane">
-        <div className="chips content-tabs" role="group" aria-label="Contenido">
-          {["Todo", "Música", "Podcasts"].map((label) => (
-            <button
-              key={label}
-              className="pill"
-              aria-pressed={category === label}
-              onClick={() => {
-                if (label !== "Podcasts" && !homeView) openHome();
-                selectCategory(label);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        {homeView && (
-          <div className="home-scroll">
-            {message && <p role="alert">{message}</p>}
-            <div className="home-head">
-              <h2 className="greeting">{greeting}</h2>
-              {mobile && (
-                <button className="pill" onClick={() => setIdentifying(true)}>
-                  <Waves />
-                  Identificar
-                </button>
-              )}
-            </div>
-            <Shelf
-              title="Escuchado recientemente"
-              quick
-              items={dashboard.recent}
-              onTrack={start}
-              hover={hover}
-            />
-            {!dashboard.recent.length && (
-              <div className="empty">
-                <img className="full-logo" src={fullLogo} alt="Hiro Music" />
-                <h2>Tu música</h2>
-                <p>Busca una canción o importa una playlist.</p>
-                <button
-                  className="pill accent"
-                  onClick={() => searchInput.current?.focus()}
-                >
-                  Buscar música
-                </button>
-                <button className="pill" onClick={() => setIdentifying(true)}>
-                  <Waves />
-                  Identificar canción
-                </button>
-                <button className="pill" onClick={() => openPanel("import")}>
-                  Importar playlist
-                </button>
-              </div>
-            )}
-            <Shelf
-              title="Recomendado para ti"
-              items={dashboard.recommendations}
-              refresh={dashboard.refresh}
-              busy={dashboard.busy}
-              onTrack={start}
-              hover={hover}
-            />
-            {dashboard.hasSeeds && !dashboard.recommendations.length && (
-              <p role="status">
-                {dashboard.busy
-                  ? "Buscando recomendaciones…"
-                  : dashboard.failed
-                    ? "No se pudieron cargar las recomendaciones."
-                    : "No hay sugerencias nuevas."}
-                {!dashboard.busy && (
-                  <button className="soft" onClick={dashboard.refresh}>
-                    Actualizar recomendaciones
+      {!(mobile && mobileLibraryOpen) && (
+        <main className="panel center-pane">
+          <div
+            className="chips content-tabs"
+            role="group"
+            aria-label="Contenido"
+          >
+            {["Todo", "Música", "Podcasts"].map((label) => (
+              <button
+                key={label}
+                className="pill"
+                aria-pressed={category === label}
+                onClick={() => {
+                  if (label !== "Podcasts" && !homeView) openHome();
+                  selectCategory(label);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {homeView && (
+            <div className="home-scroll">
+              {message && <p role="alert">{message}</p>}
+              <div className="home-head">
+                <h2 className="greeting">{greeting}</h2>
+                {mobile && (
+                  <button className="pill" onClick={() => setIdentifying(true)}>
+                    <Waves />
+                    Identificar
                   </button>
                 )}
-              </p>
-            )}
-            {category === "Todo" && (
-              <div className="shelf">
-                <div className="panel-head">
-                  <h2>Explora mixes</h2>
-                </div>
-                <div className="mix-row">
-                  {[
-                    "Pop latino",
-                    "Rock",
-                    "Electrónica",
-                    "Jazz",
-                    "Indie",
-                    "Hip hop",
-                  ].map((genre) => (
-                    <button
-                      className="pill"
-                      key={genre}
-                      onClick={() => browse(genre + " mix")}
-                    >
-                      <AudioLines />
-                      {genre}
-                    </button>
-                  ))}
-                </div>
               </div>
-            )}
-            {savedTracks.length > 0 && (
               <Shelf
-                title="De tu biblioteca"
-                items={savedTracks.slice(0, 24)}
+                title="Escuchado recientemente"
+                quick
+                items={dashboard.recent}
                 onTrack={start}
                 hover={hover}
               />
-            )}
-          </div>
-        )}
-        {admin && profile.role === "admin" && <Admin user={profile} />}
-        {!admin && !homeView && (
-          <>
-            {(query || result || pending) && (
-              <div
-                className="chips modes"
-                role="group"
-                aria-label="Tipo de búsqueda"
-              >
-                {(["songs", "all"] as const).map((value) => (
+              {!dashboard.recent.length && (
+                <div className="empty">
+                  <img className="full-logo" src={fullLogo} alt="Hiro Music" />
+                  <h2>Tu música</h2>
+                  <p>Busca una canción o importa una playlist.</p>
                   <button
-                    key={value}
-                    className="pill"
-                    aria-pressed={mode === value}
-                    onClick={() => {
-                      if (value !== mode) {
-                        setMode(value);
-                        void search(value);
-                      }
-                    }}
+                    className="pill accent"
+                    onClick={() => searchInput.current?.focus()}
                   >
-                    {value === "songs" ? "Canciones" : "Todo / Videos"}
+                    Buscar música
                   </button>
-                ))}
-              </div>
-            )}
-            <div className="view-title">
-              {list?.cover && (
-                <span className="mini">
-                  <img
-                    src={list.cover}
-                    width={44}
-                    height={44}
-                    decoding="async"
-                    alt="Portada de playlist"
-                  />
-                </span>
-              )}
-              <h2>
-                {panel === "new"
-                  ? "Nueva playlist"
-                  : panel === "import"
-                    ? "Importar playlist"
-                    : result || pending
-                      ? "YouTube"
-                      : (list?.name ??
-                        (collection === favorites
-                          ? "Tus Me Gusta"
-                          : collection
-                            ? "Tu selección"
-                            : "Descargas"))}
-              </h2>
-              <span role="status">
-                {panel
-                  ? ""
-                  : pending
-                    ? "Buscando…"
-                    : result
-                      ? "entries" in result
-                        ? result.entries.length + " resultados"
-                        : "Error de búsqueda"
-                      : visible.length +
-                        (visible.length === 1 ? " canción" : " canciones")}
-              </span>
-            </div>
-            <section
-              ref={scroll}
-              aria-label="Canciones"
-              className="track-scroll"
-            >
-              {result && "error" in result && (
-                <p role="alert">{result.error}</p>
-              )}
-              {message && <p role="alert">{message}</p>}
-              {panel && (
-                <form
-                  className="playlist-form"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void submitList();
-                  }}
-                >
-                  {panel === "import" && (
-                    <>
-                      <input
-                        aria-label="Enlace de playlist"
-                        required
-                        placeholder="Enlace de YouTube, Spotify o código de Hiro Music"
-                        value={link}
-                        onChange={(e) => {
-                          previewRequest.current++;
-                          setShared(null);
-                          setLink(e.target.value);
-                        }}
-                        disabled={busyList}
-                      />
-                      {shareCode(link) && !shared && (
-                        <button
-                          className="pill"
-                          type="button"
-                          onClick={() => void preview(link)}
-                        >
-                          Ver playlist
-                        </button>
-                      )}
-                      {shared && (
-                        <div>
-                          <h3>{shared.name}</h3>
-                          {shared.items.slice(0, 100).map((track, i) => (
-                            <p key={i}>
-                              {track.title} · {track.channel}
-                            </p>
-                          ))}
-                        </div>
-                      )}
-                      {link.includes("spotify.com") && (
-                        <p>Usa el enlace de una playlist pública de Spotify.</p>
-                      )}
-                    </>
-                  )}
-                  <input
-                    aria-label="Nombre de playlist"
-                    placeholder={
-                      panel === "new" ? "Nombre de playlist" : "Nombre opcional"
-                    }
-                    maxLength={100}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    required={panel === "new"}
-                    disabled={busyList}
-                  />
-                  <button className="pill accent" disabled={busyList}>
-                    {busyList && <LoaderCircle className="spin" />}
-                    {busyList
-                      ? "Importando…"
-                      : panel === "new"
-                        ? "Crear"
-                        : "Importar"}
+                  <button className="pill" onClick={() => setIdentifying(true)}>
+                    <Waves />
+                    Identificar canción
                   </button>
-                </form>
-              )}
-              {!panel && list?.cloudId && (
-                <div className="chips">
-                  <button
-                    className="pill"
-                    role="switch"
-                    aria-checked={!!list.public}
-                    onClick={async () => {
-                      try {
-                        await cloud.visibility(list, !list.public);
-                        await refresh();
-                      } catch {
-                        setMessage("No se pudo cambiar la privacidad.");
-                      }
-                    }}
-                  >
-                    {list.public ? "Pública" : "Privada"}
-                  </button>
-                  <button
-                    className="pill"
-                    disabled={!list.public || !list.code}
-                    onClick={async () => {
-                      try {
-                        await window.runtime.copyPlaylist(list.code!);
-                        setMessage("Enlace copiado.");
-                      } catch {
-                        setMessage("No se pudo copiar el enlace.");
-                      }
-                    }}
-                  >
-                    Compartir playlist
+                  <button className="pill" onClick={() => openPanel("import")}>
+                    Importar playlist
                   </button>
                 </div>
               )}
-              {!panel && list?.id === limited && (
-                <p role="status" className="secondary">
-                  En modo respaldo solo se pudieron cargar las primeras 100
-                  canciones.
+              <Shelf
+                title="Recomendado para ti"
+                items={dashboard.recommendations}
+                refresh={dashboard.refresh}
+                busy={dashboard.busy}
+                onTrack={start}
+                hover={hover}
+              />
+              {dashboard.hasSeeds && !dashboard.recommendations.length && (
+                <p role="status">
+                  {dashboard.busy
+                    ? "Buscando recomendaciones…"
+                    : dashboard.failed
+                      ? "No se pudieron cargar las recomendaciones."
+                      : "No hay sugerencias nuevas."}
+                  {!dashboard.busy && (
+                    <button className="soft" onClick={dashboard.refresh}>
+                      Actualizar recomendaciones
+                    </button>
+                  )}
                 </p>
               )}
-              {!panel && list?.source === "spotify" && (
-                <div className="match-status">
-                  <button
-                    className="soft"
-                    onClick={() => void window.runtime.openList(list.id)}
-                  >
-                    Abrir en Spotify
-                  </button>{" "}
-                  · {playable.length} de {visible.length} asociadas ·{" "}
-                  <button
-                    className="soft"
-                    onClick={() => void window.runtime.matchList(list.id, true)}
-                  >
-                    Volver a buscar
-                  </button>
+              {category === "Todo" && (
+                <div className="shelf">
+                  <div className="panel-head">
+                    <h2>Explora mixes</h2>
+                  </div>
+                  <div className="mix-row">
+                    {[
+                      "Pop latino",
+                      "Rock",
+                      "Electrónica",
+                      "Jazz",
+                      "Indie",
+                      "Hip hop",
+                    ].map((genre) => (
+                      <button
+                        className="pill"
+                        key={genre}
+                        onClick={() => browse(genre + " mix")}
+                      >
+                        <AudioLines />
+                        {genre}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
-              {!panel &&
-                !pending &&
-                !visible.length &&
-                !(result && "error" in result) && (
-                  <p>
-                    {result
-                      ? mobile && mode === "songs"
-                        ? "No hay versiones de estudio en estos resultados. Prueba Todo / Videos."
-                        : "Sin coincidencias"
-                      : list
-                        ? "Busca una canción y usa + Playlist para añadirla."
-                        : collection
-                          ? "No hay canciones en esta selección."
-                          : "Descarga una pista para escucharla sin conexión."}
-                  </p>
-                )}
-              {!panel && !pending && !(result && "error" in result) && (
-                <Rows
-                  count={visible.length}
-                  height={list?.source === "spotify" ? 92 : 60}
-                  render={(i) => {
-                    const entry = visible[i];
-                    const video = tracks[i];
-                    const position = positions[i];
-                    const selected = video && current?.id === video.id;
-                    return (
-                      <div className="track-row" key={i}>
-                        <button
-                          disabled={!video}
-                          className="track-button"
-                          aria-pressed={!!selected}
-                          onMouseEnter={() => hover(video?.id)}
-                          onMouseLeave={() => hover()}
-                          onClick={() => selectTrack(playable, position)}
-                        >
-                          <Artwork track={video} />
-                          <span className="grow">
-                            {entry.title}
-                            <small>
-                              {entry.channel}
-                              {entry.id === null &&
-                                video &&
-                                " · " + video.channel}
-                              {video &&
-                                "category" in video &&
-                                video.category === "video" &&
-                                " · Video"}
-                            </small>
-                          </span>
-                          <span className="time">
-                            {video?.duration
-                              ? time(video.duration)
-                              : entry.id === null
-                                ? time(entry.durationMs / 1000)
-                                : "—"}
-                          </span>
-                          {video &&
-                            (selected && loading ? (
-                              <LoaderCircle className="spin" />
-                            ) : selected && playing ? (
-                              <Pause />
-                            ) : (
-                              <Play />
-                            ))}
-                        </button>
-                        {video && localLists.length > 0 && (
-                          <select
-                            aria-label={"Añadir a playlist " + video.title}
-                            value=""
-                            onChange={(e) =>
-                              void addTrack(Number(e.target.value), video)
-                            }
-                          >
-                            <option value="" disabled>
-                              + Playlist
-                            </option>
-                            {localLists.map((item) => (
-                              <option key={item.id} value={item.id}>
-                                {item.name}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                        {video && downloadControl(video)}
-                        {entry.id === null && (
-                          <div className="versions">{versions(entry, i)}</div>
-                        )}
-                      </div>
-                    );
-                  }}
+              {savedTracks.length > 0 && (
+                <Shelf
+                  title="De tu biblioteca"
+                  items={savedTracks.slice(0, 24)}
+                  onTrack={start}
+                  hover={hover}
                 />
               )}
-            </section>
-          </>
-        )}
-      </main>
+            </div>
+          )}
+          {admin && profile.role === "admin" && <Admin user={profile} />}
+          {!admin && !homeView && (
+            <>
+              {(query || result || pending) && (
+                <div
+                  className="chips modes"
+                  role="group"
+                  aria-label="Tipo de búsqueda"
+                >
+                  {(["songs", "all"] as const).map((value) => (
+                    <button
+                      key={value}
+                      className="pill"
+                      aria-pressed={mode === value}
+                      onClick={() => {
+                        if (value !== mode) {
+                          setMode(value);
+                          void search(value);
+                        }
+                      }}
+                    >
+                      {value === "songs" ? "Canciones" : "Todo / Videos"}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="view-title">
+                {list?.cover && (
+                  <span className="mini">
+                    <img
+                      src={list.cover}
+                      width={44}
+                      height={44}
+                      decoding="async"
+                      alt="Portada de playlist"
+                    />
+                  </span>
+                )}
+                <h2>
+                  {panel === "new"
+                    ? "Nueva playlist"
+                    : panel === "import"
+                      ? "Importar playlist"
+                      : result || pending
+                        ? "YouTube"
+                        : (list?.name ??
+                          (viewingFavorites
+                            ? "Tus Me Gusta"
+                            : collection
+                              ? "Tu selección"
+                              : "Descargas"))}
+                </h2>
+                <span role="status">
+                  {panel
+                    ? ""
+                    : pending
+                      ? "Buscando…"
+                      : result
+                        ? "entries" in result
+                          ? result.entries.length + " resultados"
+                          : "Error de búsqueda"
+                        : visible.length +
+                          (visible.length === 1 ? " canción" : " canciones")}
+                </span>
+              </div>
+              <section
+                ref={scroll}
+                aria-label="Canciones"
+                className="track-scroll"
+              >
+                {result && "error" in result && (
+                  <p role="alert">{result.error}</p>
+                )}
+                {message && <p role="alert">{message}</p>}
+                {panel && (
+                  <form
+                    className="playlist-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void submitList();
+                    }}
+                  >
+                    {panel === "import" && (
+                      <>
+                        <input
+                          aria-label="Enlace de playlist"
+                          required
+                          placeholder="Enlace de YouTube, Spotify o código de Hiro Music"
+                          value={link}
+                          onChange={(e) => {
+                            previewRequest.current++;
+                            setShared(null);
+                            setLink(e.target.value);
+                          }}
+                          disabled={busyList}
+                        />
+                        {shareCode(link) && !shared && (
+                          <button
+                            className="pill"
+                            type="button"
+                            onClick={() => void preview(link)}
+                          >
+                            Ver playlist
+                          </button>
+                        )}
+                        {shared && (
+                          <div>
+                            <h3>{shared.name}</h3>
+                            {shared.items.slice(0, 100).map((track, i) => (
+                              <p key={i}>
+                                {track.title} · {track.channel}
+                              </p>
+                            ))}
+                          </div>
+                        )}
+                        {link.includes("spotify.com") && (
+                          <p>
+                            Usa el enlace de una playlist pública de Spotify.
+                          </p>
+                        )}
+                      </>
+                    )}
+                    <input
+                      aria-label="Nombre de playlist"
+                      placeholder={
+                        panel === "new"
+                          ? "Nombre de playlist"
+                          : "Nombre opcional"
+                      }
+                      maxLength={100}
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      required={panel === "new"}
+                      disabled={busyList}
+                    />
+                    <button className="pill accent" disabled={busyList}>
+                      {busyList && <LoaderCircle className="spin" />}
+                      {busyList
+                        ? "Importando…"
+                        : panel === "new"
+                          ? "Crear"
+                          : "Importar"}
+                    </button>
+                  </form>
+                )}
+                {!panel && list?.cloudId && (
+                  <div className="chips">
+                    <button
+                      className="pill"
+                      role="switch"
+                      aria-checked={!!list.public}
+                      onClick={async () => {
+                        try {
+                          await cloud.visibility(list, !list.public);
+                          await refresh();
+                        } catch {
+                          setMessage("No se pudo cambiar la privacidad.");
+                        }
+                      }}
+                    >
+                      {list.public ? "Pública" : "Privada"}
+                    </button>
+                    <button
+                      className="pill"
+                      disabled={!list.public || !list.code}
+                      onClick={async () => {
+                        try {
+                          await window.runtime.copyPlaylist(list.code!);
+                          setMessage("Enlace copiado.");
+                        } catch {
+                          setMessage("No se pudo copiar el enlace.");
+                        }
+                      }}
+                    >
+                      Compartir playlist
+                    </button>
+                  </div>
+                )}
+                {!panel && list?.id === limited && (
+                  <p role="status" className="secondary">
+                    En modo respaldo solo se pudieron cargar las primeras 100
+                    canciones.
+                  </p>
+                )}
+                {!panel && list?.source === "spotify" && (
+                  <div className="match-status">
+                    <button
+                      className="soft"
+                      onClick={() => void window.runtime.openList(list.id)}
+                    >
+                      Abrir en Spotify
+                    </button>{" "}
+                    · {playable.length} de {visible.length} asociadas ·{" "}
+                    <button
+                      className="soft"
+                      onClick={() =>
+                        void window.runtime.matchList(list.id, true)
+                      }
+                    >
+                      Volver a buscar
+                    </button>
+                  </div>
+                )}
+                {!panel &&
+                  !pending &&
+                  !visible.length &&
+                  !(result && "error" in result) && (
+                    <p>
+                      {result
+                        ? mobile && mode === "songs"
+                          ? "No hay versiones de estudio en estos resultados. Prueba Todo / Videos."
+                          : "Sin coincidencias"
+                        : list
+                          ? "Busca una canción y usa «Agregar a playlist» para añadirla."
+                          : viewingFavorites
+                            ? "Aún no tienes canciones en Tus Me Gusta."
+                            : collection
+                              ? "No hay canciones en esta selección."
+                              : "Descarga una pista para escucharla sin conexión."}
+                    </p>
+                  )}
+                {!panel && !pending && !(result && "error" in result) && (
+                  <Rows
+                    count={visible.length}
+                    height={list?.source === "spotify" ? 92 : 60}
+                    render={(i) => {
+                      const entry = visible[i];
+                      const video = tracks[i];
+                      const position = positions[i];
+                      const selected = video && current?.id === video.id;
+                      const rowLiked = !!video && favoriteIds.has(video.id);
+                      return (
+                        <div
+                          className="track-row"
+                          key={i}
+                          onContextMenu={(e) => {
+                            if (!video) return;
+                            e.preventDefault();
+                            setTrackMenu({
+                              track: video,
+                              x: e.clientX,
+                              y: e.clientY,
+                              inFavoritesView: viewingFavorites,
+                              playlist: list,
+                            });
+                          }}
+                          onTouchStart={(e) => {
+                            if (!mobile || !video) return;
+                            const touch = e.touches[0];
+                            if (!touch) return;
+                            longPressOrigin.current = {
+                              x: touch.clientX,
+                              y: touch.clientY,
+                            };
+                            window.clearTimeout(longPressTimer.current);
+                            longPressTimer.current = window.setTimeout(() => {
+                              suppressNextClickId.current = video.id;
+                              setTrackMenu({
+                                track: video,
+                                inFavoritesView: viewingFavorites,
+                                playlist: list,
+                              });
+                            }, 480);
+                          }}
+                          onTouchMove={(e) => {
+                            if (!longPressOrigin.current) return;
+                            const touch = e.touches[0];
+                            if (!touch) return;
+                            if (
+                              Math.hypot(
+                                touch.clientX - longPressOrigin.current.x,
+                                touch.clientY - longPressOrigin.current.y,
+                              ) > 10
+                            ) {
+                              window.clearTimeout(longPressTimer.current);
+                              longPressOrigin.current = null;
+                            }
+                          }}
+                          onTouchEnd={() => {
+                            window.clearTimeout(longPressTimer.current);
+                            longPressOrigin.current = null;
+                          }}
+                          onTouchCancel={() => {
+                            window.clearTimeout(longPressTimer.current);
+                            longPressOrigin.current = null;
+                          }}
+                        >
+                          <button
+                            disabled={!video}
+                            className="track-button"
+                            aria-pressed={!!selected}
+                            onMouseEnter={() => hover(video?.id)}
+                            onMouseLeave={() => hover()}
+                            onClick={() => {
+                              if (
+                                video &&
+                                suppressNextClickId.current === video.id
+                              ) {
+                                suppressNextClickId.current = null;
+                                return;
+                              }
+                              selectTrack(playable, position);
+                            }}
+                          >
+                            <Artwork track={video} />
+                            <span className="grow">
+                              {entry.title}
+                              <small>
+                                {entry.channel}
+                                {entry.id === null &&
+                                  video &&
+                                  " · " + video.channel}
+                                {video &&
+                                  "category" in video &&
+                                  video.category === "video" &&
+                                  " · Video"}
+                              </small>
+                            </span>
+                            <span className="time">
+                              {video?.duration
+                                ? time(video.duration)
+                                : entry.id === null
+                                  ? time(entry.durationMs / 1000)
+                                  : "—"}
+                            </span>
+                            {video &&
+                              (selected && loading ? (
+                                <LoaderCircle className="spin" />
+                              ) : selected && playing ? (
+                                <Pause />
+                              ) : (
+                                <Play />
+                              ))}
+                          </button>
+                          {video && (
+                            <button
+                              type="button"
+                              className={
+                                "icon row-favorite" + (rowLiked ? " liked" : "")
+                              }
+                              aria-pressed={rowLiked}
+                              aria-label={
+                                rowLiked
+                                  ? "Quitar de Tus Me Gusta " + video.title
+                                  : "Me gusta " + video.title
+                              }
+                              title={
+                                rowLiked
+                                  ? "Quitar de Tus Me Gusta"
+                                  : "Añadir a Tus Me Gusta"
+                              }
+                              onClick={() => void toggleTrackFavorite(video)}
+                            >
+                              <Heart />
+                            </button>
+                          )}
+                          {video && downloadControl(video)}
+                          {video && (
+                            <button
+                              type="button"
+                              className="icon row-more"
+                              aria-label={"Opciones de " + video.title}
+                              title="Más opciones"
+                              onClick={(e) => {
+                                const rect =
+                                  e.currentTarget.getBoundingClientRect();
+                                setTrackMenu({
+                                  track: video,
+                                  x: rect.left,
+                                  y: rect.bottom + 4,
+                                  inFavoritesView: viewingFavorites,
+                                  playlist: list,
+                                });
+                              }}
+                            >
+                              <MoreHorizontal />
+                            </button>
+                          )}
+                          {entry.id === null && (
+                            <div className="versions">{versions(entry, i)}</div>
+                          )}
+                        </div>
+                      );
+                    }}
+                  />
+                )}
+              </section>
+            </>
+          )}
+        </main>
+      )}
       {(rightOpen || drawer === "right") && (
         <NowPlaying
           track={current}
@@ -1879,6 +2101,37 @@ function App({
         )}
       </dialog>
       {eq.panel}
+      {trackMenu && (
+        <TrackContextMenu
+          state={trackMenu}
+          mobile={mobile}
+          liked={favoriteIds.has(trackMenu.track.id)}
+          downloaded={library.some((item) => item.id === trackMenu.track.id)}
+          downloading={saving.includes(trackMenu.track.id)}
+          canDeleteDownload={mobile && !!window.runtime.deleteDownload}
+          close={() => setTrackMenu(null)}
+          onToggleFavorite={(t) => void toggleTrackFavorite(t)}
+          onRemoveFromPlaylist={(pl, t) => void removeTrackFromPlaylist(pl, t)}
+          onAddToPlaylist={(t) => setPlaylistTarget(t)}
+          onAddToQueue={addTrackToQueue}
+          onDownload={(t) => void save(t)}
+          onDeleteDownload={(t) => void removeSaved(t)}
+        />
+      )}
+      {playlistTarget && (
+        <AddToPlaylistModal
+          track={playlistTarget}
+          playlists={localLists}
+          close={() => setPlaylistTarget(null)}
+          onSelectPlaylist={addTrack}
+          onCreatePlaylist={createPlaylistWithTrack}
+        />
+      )}
+      {toast && (
+        <div role="status" className="hiro-toast">
+          {toast}
+        </div>
+      )}
       {mobile && message && (
         <div role="status" className="mobile-notice">
           {message}
@@ -1962,7 +2215,19 @@ function App({
               }}
             />
           ))}
-        <div className="playing-info">
+        <div
+          className="playing-info"
+          onContextMenu={(e) => {
+            if (!current) return;
+            e.preventDefault();
+            setTrackMenu({
+              track: current,
+              x: e.clientX,
+              y: e.clientY,
+              inFavoritesView: false,
+            });
+          }}
+        >
           {mobile && (
             <button
               className="expand-player"
@@ -1990,6 +2255,22 @@ function App({
           >
             <Heart />
           </IconButton>
+          {current && (
+            <IconButton
+              label="Opciones de la canción actual"
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                setTrackMenu({
+                  track: current,
+                  x: rect.left,
+                  y: rect.top - 12,
+                  inFavoritesView: false,
+                });
+              }}
+            >
+              <MoreHorizontal />
+            </IconButton>
+          )}
         </div>
         <div className="transport">
           <div className="controls">
@@ -2084,14 +2365,29 @@ function App({
         </div>
         <div className="tools">
           {mobile && (
-            <IconButton
-              label={favorite ? "Quitar de favoritos" : "Añadir a favoritos"}
-              pressed={favorite}
-              onClick={toggleFavorite}
-              disabled={!current}
-            >
-              <Heart />
-            </IconButton>
+            <>
+              <IconButton
+                label={favorite ? "Quitar de favoritos" : "Añadir a favoritos"}
+                pressed={favorite}
+                onClick={toggleFavorite}
+                disabled={!current}
+              >
+                <Heart />
+              </IconButton>
+              <IconButton
+                label="Opciones de la canción actual"
+                disabled={!current}
+                onClick={() => {
+                  if (!current) return;
+                  setTrackMenu({
+                    track: current,
+                    inFavoritesView: false,
+                  });
+                }}
+              >
+                <MoreHorizontal />
+              </IconButton>
+            </>
           )}
           <IconButton
             label="Ecualizador"
@@ -2163,13 +2459,20 @@ function App({
       </footer>
       {mobile && (
         <nav className="mobile-tabs" aria-label="Navegación principal">
-          <button aria-pressed={homeView && !drawer} onClick={openHome}>
+          <button
+            aria-pressed={homeView && !drawer && !mobileLibraryOpen}
+            onClick={() => {
+              setMobileLibraryOpen(false);
+              openHome();
+            }}
+          >
             <Home />
             Inicio
           </button>
           <button
-            aria-pressed={!!query && !drawer}
+            aria-pressed={!!query && !drawer && !mobileLibraryOpen}
             onClick={() => {
+              setMobileLibraryOpen(false);
               setDrawer(null);
               searchInput.current?.focus();
             }}
@@ -2178,16 +2481,20 @@ function App({
             Buscar
           </button>
           <button
-            aria-pressed={drawer === "left" || !!list}
-            onClick={() => setDrawer(drawer === "left" ? null : "left")}
+            aria-pressed={mobileLibraryOpen || !!list || viewingFavorites}
+            onClick={() => {
+              setDrawer(null);
+              setMobileLibraryOpen(true);
+            }}
           >
             <Library />
             Biblioteca
           </button>
           {profile.role === "admin" && (
             <button
-              aria-pressed={admin && !drawer}
+              aria-pressed={admin && !drawer && !mobileLibraryOpen}
               onClick={() => {
+                setMobileLibraryOpen(false);
                 changePage();
                 edit("");
                 setAdmin(true);

@@ -103,6 +103,7 @@ type LibraryProps = {
   active: number | null;
   onAdmin?: () => void;
   onLibrary: () => void;
+  onFavorites: () => void;
   onList: (id: number) => void;
   onManage: (list: Playlist, action: "edit" | "remove" | "add") => void;
   onCreate: () => void;
@@ -118,6 +119,7 @@ export function Sidebar({
   active,
   onAdmin,
   onLibrary,
+  onFavorites,
   onList,
   onManage,
   onCreate,
@@ -231,10 +233,7 @@ export function Sidebar({
               </button>
             )}
             {(matches("Favoritos") || matches("Tus Me Gusta")) && (
-              <button
-                className="library-row"
-                onClick={() => onTrack(favorites)}
-              >
+              <button className="library-row" onClick={onFavorites}>
                 <span className="mini">
                   <Heart />
                 </span>

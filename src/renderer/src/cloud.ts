@@ -319,6 +319,17 @@ export class Cloud {
       this.append(list.cloudId!, items, await this.rows(list.cloudId!)),
     );
   }
+  removeTrack(list: Playlist, trackId: string) {
+    return this.serialize(async () => {
+      if (!list.cloudId) throw Error();
+      const { error } = await supabase
+        .from("playlist_tracks")
+        .delete()
+        .eq("playlist_id", list.cloudId)
+        .eq("youtube_id", trackId);
+      if (error) throw error;
+    });
+  }
   async edit(list: Playlist, name: string, cover: string | null) {
     if (name.trim() === likes) throw Error();
     const { error } = await supabase

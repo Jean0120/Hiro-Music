@@ -198,6 +198,18 @@ export function useAppUpdater(): AppUpdaterState {
           .createSignedUrl(storagePath, 3600);
       }
 
+      if (
+        (signed.error || !signed.data?.signedUrl) &&
+        storagePath.includes("/")
+      ) {
+        const baseName = storagePath.split("/").pop();
+        if (baseName) {
+          signed = await supabase.storage
+            .from("releases")
+            .createSignedUrl(baseName, 3600);
+        }
+      }
+
       if (!mounted.current) return;
       if (signed.error || !signed.data?.signedUrl) {
         setDownloading(false);
